@@ -680,6 +680,20 @@ function GD:ShowDKPBackup()
         { label = "Click text, Ctrl+A, Ctrl+C; save outside the game", value = backup, multiline = true, max = 2000000 },
     }, function() return true end, "Close")
 end
+function GD:ShowDKPReset()
+    if not self:CanResetDKP() then return false end
+    self.ShowInputForm("Reset All Guild DKP", {
+        { label = "This clears DKP for the entire guild", value = "All balances become 0. Clears starting-grant history, adjustments, loot/delivery logs, auctions, raid recordings and auction queues.\nDKP enablement, item prices and your other addon settings are kept.\nMembers must update GuildDB and connect while the GM is online to receive the reset. Older addon versions cannot participate in the new ledger.", readOnly = true, multiline = true, displayHeight = 168, max = 1500 },
+        { label = "Type RESET DKP to continue", value = "", max = 16 },
+    }, ownedBucket(function(values)
+        if not self:CanResetDKP() then return false, "Only the guild master can reset guild DKP." end
+        if values[2] ~= "RESET DKP" then return false, "Type RESET DKP exactly to continue." end
+        confirm("Confirm Guild DKP Reset", "Reset EVERY member's DKP to 0 and permanently clear all DKP logs, loot, auctions and raids?\nStarting DKP can be granted again afterward.\nThis cannot be undone through the addon.",
+            ownedBucket(function() return self:ResetAllDKP() end), "Reset All DKP")
+        return true
+    end), "Review Reset")
+    return true
+end
 function GD:ShowDKPRestore()
     if not self:CanConfigureDKP() then return end
     self.ShowInputForm("Restore DKP Backup", {
@@ -1165,6 +1179,54 @@ function GD:RefreshDKPAuctionPopup()
     popup.wasLive = live; popup:Show()
 end
 
+function GD:RefreshDKPPersonalCard(panel)
+    local visible = not panel.section and not panel.historyMode
+    local card = panel.personalCard
+    if not card then
+        card = CreateFrame("Frame", nil, panel, "BackdropTemplate")
+        card:SetPoint("TOPLEFT", 16, -166); card:SetPoint("TOPRIGHT", -16, -166); card:SetHeight(100)
+        card:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
+        card.title = label(card, "GameFontNormal", 12, -8)
+        card.values, card.labels = {}, {}
+        for index, title in ipairs({ "Balance", "Earned (7 days)", "Spent (7 days)" }) do
+            card.labels[index] = label(card, "GameFontHighlightSmall", 0, -34); card.labels[index]:SetText(title)
+            card.values[index] = label(card, "GameFontNormalLarge", 0, -54)
+        end
+        card:EnableMouse(true)
+        card:SetScript("OnEnter", function()
+            GameTooltip:SetOwner(card, "ANCHOR_RIGHT"); GameTooltip:SetText("Your character's DKP")
+            GameTooltip:AddLine("Balance: your current character's DKP total.", 1, 1, 1, true)
+            GameTooltip:AddLine("Earned: awards and starting grants from the last 7 days. Refunds and reversed awards are excluded.", 1, 1, 1, true)
+            GameTooltip:AddLine("Spent: loot purchases from the last 7 days. Refunded purchases and manual deductions are excluded.", 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        card:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        panel.personalCard = card
+    end
+    card:SetShown(visible)
+    panel.nameHeader:ClearAllPoints(); panel.nameHeader:SetPoint("TOPLEFT", panel.historyMode and 152 or 24, visible and -282 or -170)
+    if panel.personalLayout ~= visible then
+        panel.personalLayout = visible
+        panel.pointsHeader:ClearAllPoints(); panel.pointsHeader:SetPoint("TOPRIGHT", -32, visible and -282 or -170)
+        panel.scroll:ClearAllPoints(); panel.scroll:SetPoint("TOPLEFT", 16, visible and -304 or -192); panel.scroll:SetPoint("BOTTOMRIGHT", -32, 42)
+    end
+    if not visible then return end
+    local colors, summary = self:GetAppearanceColors(), self:GetDKPPersonalSummary()
+    card:SetBackdropColor(unpack(colors.alternate)); card:SetBackdropBorderColor(unpack(colors.accent))
+    card.title:SetText("Your DKP | " .. self:DKPCharacterText(self:PlayerName())); card.title:SetTextColor(unpack(colors.accent))
+    local width = math.max(1, (panel:GetWidth() - 56) / 3)
+    local values = { summary.balance, summary.earned, summary.spent }
+    for index, value in ipairs(values) do
+        local x = 12 + (index - 1) * width
+        local title, number = card.labels[index], card.values[index]
+        title:ClearAllPoints(); title:SetPoint("TOPLEFT", x, -34); title:SetWidth(width - 8); title:SetTextColor(unpack(colors.muted))
+        number:ClearAllPoints(); number:SetPoint("TOPLEFT", x, -54); number:SetWidth(width - 8)
+        number:SetText((index == 2 and "+" or "") .. value .. " DKP")
+        if value < 0 then number:SetTextColor(1, .35, .35)
+        elseif index == 3 and value > 0 then number:SetTextColor(1, .8, .35)
+        else number:SetTextColor(unpack(index == 2 and colors.accent or colors.text)) end
+    end
+end
 local function buildWorkspace(panel)
     panel.navigation = {}
     for index, section in ipairs({ "Standings", "History", "Auctions", "Raids", "Officer" }) do
@@ -1270,6 +1332,7 @@ function GD:RefreshDKPWorkspace(panel)
             end },
             { "Master Loot", function() self:ShowDKPMasterLootSettings() end },
         }
+        if self.CanResetDKP and self:CanResetDKP() then actions[#actions + 1] = { "Reset All DKP", function() self:ShowDKPReset() end } end
     end
     area.live:Hide(); area.nextItem:Hide(); area.description:Show()
     area.description:SetHeight(44)

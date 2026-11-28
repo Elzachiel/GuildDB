@@ -2,7 +2,7 @@
 ## Title: GuildDB
 ## Notes: A modular guild hub with member profiles, a raid calendar, PvP, crafting, polls, and more.
 ## Author: GuildDB Contributors
-## Version: 0.2.67
+## Version: 0.2.68
 ## SavedVariables: GDB
 
 Libs/LibStub/LibStub.lua
@@ -35,6 +35,7 @@ Features/Discord.lua
 Features/Analytics.lua
 Features/Recruitment.lua
 Features/DKP.lua
+Features/DKPReset.lua
 Features/DKPSystems.lua
 Features/DKPMasterLoot.lua
 Features/DKPLive.lua

@@ -2,6 +2,7 @@
 local _, GD = ...
 GD:RegisterBucket("announcements", function() return {} end)
 GD:RegisterBucket("announcementDeletes", function() return {} end)
+GD:RegisterBucket("announcementPopupSeen", function() return {} end)
 
 local function clean(value, limit, singleLine)
     value = tostring(value or ""):gsub("|", " ")
@@ -73,11 +74,14 @@ local function popAnnouncement(author, title, text)
     end, 8)
 end
 
-local function storePost(id, ts, author, title, text)
+local function storePost(id, ts, author, title, text, onCreated)
     if #id > 100 or #author > 100 or #title > 120 or #text > 600 then return end
     local officer = isOfficer(author)
     if officer == nil then
-        deferUntilRoster(function() storePost(id, ts, author, title, text) end)
+        local bucket = GD.bucket
+        deferUntilRoster(function()
+            if GD.bucket == bucket then storePost(id, ts, author, title, text, onCreated) end
+        end)
         return "pending"
     end
     if not officer then return false end
@@ -86,6 +90,7 @@ local function storePost(id, ts, author, title, text)
     if current and (current.ts or 0) >= ts then return end
     local post = { id = id, ts = ts, by = author, title = title, text = text }
     if current then GD.bucket.announcements[index] = post else table.insert(GD.bucket.announcements, 1, post) end
+    if not current and onCreated then onCreated() end
     if GD.RefreshUI then GD:RefreshUI() end
 end
 
@@ -98,8 +103,8 @@ function GD:PostAnnouncement(title, text)
     local record = self:NewRecord({ title = title, text = text })
     self:StoreRecord("announcements", record)
     self:SendRecord("AN", record.id, record.ts, record.by, encodePost(title, text))
-    self.shownAnnouncementPopups = self.shownAnnouncementPopups or {}
-    self.shownAnnouncementPopups[record.id] = true
+    self.bucket.announcementPopupSeen = self.bucket.announcementPopupSeen or {}
+    self.bucket.announcementPopupSeen[record.id] = true
     popAnnouncement(record.by, title, text)
     return true, "Announcement saved and sent to online GuildDB users."
 end
@@ -137,31 +142,18 @@ end)
 
 GD:RegisterRecordHandler("AN", function(id, ts, author, content, sender)
     local title, text = decodePost(content)
-    local result = storePost(id, ts, author, title, text)
-    if result == false then return end
-    if result == "pending" then
-        deferUntilRoster(function()
-            local senderName = tostring(sender or ""):match("^([^-]+)") or tostring(sender or "")
-            local authorName = tostring(author or ""):match("^([^-]+)") or tostring(author or "")
-            if senderName:lower():gsub("[%s%-]", "") ~= authorName:lower():gsub("[%s%-]", "") then return end
-            if not isOfficer(author) or GD.shownAnnouncementPopups and GD.shownAnnouncementPopups[id] then return end
-            GD.shownAnnouncementPopups = GD.shownAnnouncementPopups or {}
-            GD.shownAnnouncementPopups[id] = true
-            popAnnouncement(author, title, text)
-        end)
-        return
-    end
-    -- Live posts are sent by their author. History syncs are relayed by a
-    -- different guild member, so they update the announcement list without
-    -- replaying old popups.
-    local senderName = tostring(sender or ""):match("^([^-]+)") or tostring(sender or "")
-    local authorName = tostring(author or ""):match("^([^-]+)") or tostring(author or "")
-    if senderName == "" or senderName:lower():gsub("[%s%-]", "") ~= authorName:lower():gsub("[%s%-]", "") then return end
-    if #id > 100 or #author > 100 or #title > 120 or #text > 600 then return end
-    GD.shownAnnouncementPopups = GD.shownAnnouncementPopups or {}
-    if GD.shownAnnouncementPopups[id] then return end
-    GD.shownAnnouncementPopups[id] = true
-    popAnnouncement(author, title, text)
+    storePost(id, ts, author, title, text, function()
+        -- Older clients also send AN for history, even for their own posts.
+        -- Only a newly received, recent post from its author is a live alert.
+        if ts < time() - 60 or ts > time() + 10 then return end
+        local senderName = tostring(sender or ""):match("^([^-]+)") or tostring(sender or "")
+        local authorName = tostring(author or ""):match("^([^-]+)") or tostring(author or "")
+        if senderName == "" or senderName:lower():gsub("[%s%-]", "") ~= authorName:lower():gsub("[%s%-]", "") then return end
+        GD.bucket.announcementPopupSeen = GD.bucket.announcementPopupSeen or {}
+        if GD.bucket.announcementPopupSeen[id] then return end
+        GD.bucket.announcementPopupSeen[id] = true
+        popAnnouncement(author, title, text)
+    end)
 end)
 
 GD:RegisterRecordHandler("AE", function(id, ts, author, content)
@@ -199,14 +191,15 @@ GD:RegisterEventHandler("PLAYER_LOGIN", function()
         if record.by == shortName then
             record.by = fullName
             record.ts = math.max(time(), (record.ts or 0) + 1)
-            GD:SendRecord("AN", record.id, record.ts, record.by, encodePost(record.title or "", record.text or ""))
+            GD:SendRecord("AE", record.id, record.ts, record.by, encodePost(record.title or "", record.text or ""))
         end
     end
 end)
 
 GD:RegisterHistoryProvider(function()
     for _, record in ipairs(GD.bucket.announcements or {}) do
-        GD:SendRecord("AN", record.id, record.ts or time(), record.by, encodePost(record.title or "", record.text or ""))
+        -- AE already updates posts silently on both current and older clients.
+        GD:SendRecord("AE", record.id, record.ts or time(), record.by, encodePost(record.title or "", record.text or ""))
     end
     for id, info in pairs(GD.bucket.announcementDeletes or {}) do
         local ts = type(info) == "table" and info.ts or tonumber(info)

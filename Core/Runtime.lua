@@ -2,7 +2,7 @@
 local ADDON, GD = ...
 _G.GuildDB = GD
 
-GD.version = "0.2.67"
+GD.version = "0.2.68"
 -- New-member tracking begins with this release; keep this anchor on later bumps.
 GD.recentJoinsVersion = "0.1.88"
 GD.recentJoinsStart = 1795285809
@@ -47,7 +47,8 @@ function GD:Decode(value)
 end
 
 function GD:Enqueue(payload, lowPriority, urgent)
-    local live = urgent and not lowPriority and payload:match("^DK[A-Z]+|")
+    local kind = payload:match("^([A-Z]+)|")
+    local live = urgent and not lowPriority and kind and (kind:match("^DK[A-Z]+$") or kind == "MP" or kind == "PT")
     if live then
         self.liveQueue = self.liveQueue or {}
         -- Short live DKP records need no fragment envelope. All clients

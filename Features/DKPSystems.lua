@@ -364,16 +364,34 @@ function GD:GetDKPNextBid(auctionID, spec)
     end
     return amount
 end
-function GD:GetDKPAvailable(name, exceptAuction)
-    local available, account = self:GetDKPBalance(name), key(self:GetDKPAccount(name))
+function GD:GetDKPReserved(name, exceptAuction)
+    local reserved, account = 0, key(self:GetDKPAccount(name))
     for _, r in ipairs(records("DKU")) do
         local status = self:GetDKPAuctionStatus(r)
         if r.id ~= exceptAuction and (status == "OPEN" or status == "PAUSED" or status == "REVIEW") then
             local bid = self:GetDKPAuctionLeader(r)
-            if bid and key(self:GetDKPAccount(bid.member)) == account then available = available - bid.amount end
+            if bid and key(self:GetDKPAccount(bid.member)) == account then reserved = reserved + bid.amount end
         end
     end
-    return math.max(0, available)
+    return reserved
+end
+function GD:GetDKPAvailable(name, exceptAuction)
+    return math.max(0, self:GetDKPBalance(name) - self:GetDKPReserved(name, exceptAuction))
+end
+function GD:GetDKPPersonalSummary()
+    local name = self:PlayerName()
+    local account, earned, spent, now = key(self:GetDKPAccount(name)), 0, 0, self:GetDKPTime()
+    local cutoff = now - 7 * 86400
+    local bucket = self:GetDKPBucket()
+    for _, record in pairs(bucket and bucket.dkpAwards or {}) do
+        if key(self:GetDKPAccount(record.member)) == account and record.ts >= cutoff and record.ts <= now
+            and not record.reverses and not (bucket.dkpSystems or {})["DKX:" .. record.id] then
+            if record.amount > 0 and not record.loot then earned = earned + record.amount
+            elseif record.amount < 0 and record.loot then spent = spent - record.amount end
+        end
+    end
+    return { balance = self:GetDKPBalance(name), reserved = self:GetDKPReserved(name),
+        available = self:GetDKPAvailable(name), earned = earned, spent = spent }
 end
 local function auctionFields(a)
     local bids = {}
@@ -917,7 +935,8 @@ end)
 function GD:ExportDKPBackup()
     if self:IsDKPSoloTesting() then return false, "Exit Solo Test before exporting guild DKP." end
     if not allowed() then return false, "Only officers can export DKP backups." end
-    local lines = { "GuildDB-DKP-2|" .. self:Encode(self.guildName) }
+    local reset = self:GetDKPBucket().dkpReset
+    local lines = { "GuildDB-DKP-2|" .. self:Encode(self.guildName) .. (reset and reset.id and ("|" .. self:Encode(reset.id)) or "") }
     for _, r in pairs(self:GetDKPBucket().dkpAwards) do
         if not r.system then lines[#lines + 1] = pack({ r.amount < 0 and "DKD" or "DKA", r.id, r.ts, r.by, table.concat({ r.member, math.abs(r.amount), r.reason }, "\n") }) end
     end
@@ -932,7 +951,9 @@ function GD:ImportDKPBackup(value)
     if type(value) ~= "string" or #value > 2000000 then return false, "Backup is missing or too large (2 MB maximum)." end
     value = value:gsub("\r", "")
     local header, rest = value:match("^([^\n]+)\n?(.*)$")
-    if header ~= "GuildDB-DKP-2|" .. self:Encode(self.guildName) then return false, "This is not a DKP backup for your current guild." end
+    local reset = self:GetDKPBucket().dkpReset
+    local expected = "GuildDB-DKP-2|" .. self:Encode(self.guildName) .. (reset and reset.id and ("|" .. self:Encode(reset.id)) or "")
+    if header ~= expected then return false, "This backup is for another guild or an earlier DKP reset. Nothing was imported." end
     local entries = {}
     for line in rest:gmatch("[^\n]+") do
         local f = split(line)
@@ -954,7 +975,10 @@ function GD:ImportDKPBackup(value)
     for k, v in pairs(original) do stage[k] = k:match("^dkp") and copy(v) or v end
     self.bucket, self.dkpImporting = stage, true
     local success, errorMessage = pcall(function()
-        for _, f in ipairs(entries) do self.recordHandlers[f[1]](f[2], tonumber(f[3]), f[4], f[5], own()) end
+        for _, f in ipairs(entries) do
+            local content = self.EncodeDKPContent and self:EncodeDKPContent(f[5]) or f[5]
+            self.recordHandlers[f[1]](f[2], tonumber(f[3]), f[4], content, own())
+        end
         rebuild()
     end)
     self.bucket, self.dkpImporting = original, nil
@@ -962,7 +986,7 @@ function GD:ImportDKPBackup(value)
     if not success then return false, "Restore failed; original data preserved: " .. tostring(errorMessage) end
     for k, v in pairs(stage) do if k:match("^dkp") then original[k] = v end end
     self:SendDKPSystemsHistory()
-    for _, f in ipairs(entries) do if not schemas[f[1]] then self:SendRecord(f[1], f[2], tonumber(f[3]), f[4], f[5]) end end
+    for _, f in ipairs(entries) do if not schemas[f[1]] then self:SendDKPRecord(f[1], f[2], tonumber(f[3]), f[4], f[5]) end end
     notify()
     return true, "Merged " .. #entries .. " backup records. Existing entries were preserved and duplicates were not charged twice."
 end

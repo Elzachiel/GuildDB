@@ -215,32 +215,54 @@ local function broadcastMilestone(kind, value, profession, isTest)
     local id = (isTest and "milestone-test:" or "milestone:") .. tostring(time()) .. ":" .. tostring(math.random(100000, 999999))
     seenMilestones[id] = true
     if not isTest and GD.RecordGuildActivity then GD:RecordGuildActivity(id, time(), author, kind, value, profession, true) end
-    GD:SendRecord("MP", id, time(), author, content)
+    GD:SendRecord("MP", id, time(), author, content, true)
     milestoneToast(kind, value, author, profession, isTest)
 end
 
 local function samePlayerName(left, right)
+    local source = tostring(left or ""):match("^([^-]+)") or tostring(left or "")
+    local target = tostring(right or ""):match("^([^-]+)") or tostring(right or "")
     local function key(name)
         name = tostring(name or ""):match("^([^-]+)") or tostring(name or "")
         return name:lower():gsub("[%s%-]", "")
     end
     if key(left) ~= "" and key(left) == key(right) then return true end
     -- Forever may shorten the chat sender while the record keeps the full name.
-    if type(left) ~= "string" or left:find("[%s%-]") then return false end
+    if source == "" or source:find("%s") or key(source) ~= key(target:match("^(%S+)")) then return false end
     local count, matched = 0, false
-    for _, member in ipairs(GD.roster or {}) do
-        local first = tostring(member.name or ""):match("^(%S+)")
-        if key(first) == key(left) then
+    local names = {}
+    if GetNumGuildMembers and GetGuildRosterInfo then
+        for index = 1, GetNumGuildMembers(true) or 0 do
+            local name = GetGuildRosterInfo(index)
+            if name then names[#names + 1] = name end
+        end
+    end
+    if #names == 0 then for _, member in ipairs(GD.roster or {}) do names[#names + 1] = member.name end end
+    if #names == 0 then return nil end
+    for _, name in ipairs(names) do
+        local first = tostring(name):match("^(%S+)")
+        if key(first) == key(source) then
             count = count + 1
-            if key(member.name) == key(right) then matched = true end
+            if key(name) == key(right) then matched = true end
         end
     end
     return count == 1 and matched
 end
 
-GD:RegisterRecordHandler("MP", function(id, ts, author, content, sender)
+local pendingMilestones = {}
+local function receiveMilestone(id, ts, author, content, sender)
     if not GD.bucket or seenMilestones[id] then return end
-    if not samePlayerName(sender, author) then return end
+    if type(ts) ~= "number" or ts < time() - 120 or ts > time() + 60 then return end
+    local same = samePlayerName(sender, author)
+    if same == nil then
+        if #pendingMilestones < 50 then pendingMilestones[#pendingMilestones + 1] = {id, ts, author, content, sender, bucket = GD.bucket} end
+        if #pendingMilestones == 1 then
+            if C_GuildInfo and C_GuildInfo.GuildRoster then C_GuildInfo.GuildRoster()
+            elseif GuildRoster then GuildRoster() end
+        end
+        return
+    end
+    if not same then return end
 
     local kind, first = content:match("^(T?L)\n(%d+)$")
     if kind then
@@ -260,6 +282,11 @@ GD:RegisterRecordHandler("MP", function(id, ts, author, content, sender)
     seenMilestones[id] = true
     if kind == "P" and GD.RecordGuildActivity then GD:RecordGuildActivity(id, ts, author, "P", rank, first) end
     milestoneToast("P", rank, author, first, kind == "TP")
+end
+GD:RegisterRecordHandler("MP", receiveMilestone)
+GD:RegisterEventHandler("GUILD_ROSTER_UPDATE", function()
+    local queued = pendingMilestones; pendingMilestones = {}
+    for _, record in ipairs(queued) do if record.bucket == GD.bucket then receiveMilestone(unpack(record)) end end
 end)
 
 local levelMilestones = { [10] = true, [20] = true, [30] = true, [40] = true, [50] = true, [60] = true }
@@ -321,9 +348,7 @@ end
 
 GD:RegisterRecordHandler("PT", function(id, ts, author, content, sender)
     if #id > 100 or #author > 100 or #content > 100 then return end
-    local senderName = tostring(sender or ""):match("^([^-]+)") or tostring(sender or "")
-    local authorName = tostring(author or ""):match("^([^-]+)") or tostring(author or "")
-    if senderName:lower():gsub("[%s%-]", "") ~= authorName:lower():gsub("[%s%-]", "") then return end
+    if not samePlayerName(sender, author) then return end
     showPopupTest(id, author)
 end)
 
@@ -359,7 +384,7 @@ GD:RegisterCommand("popout", function(rest)
         GD.popupTestIds = GD.popupTestIds or {}
         local id = tostring(time()) .. "-popup-test-" .. tostring(math.random(100000, 999999))
         GD.popupTestIds[id] = true
-        GD:SendRecord("PT", id, time(), player, player)
+        GD:SendRecord("PT", id, time(), player, player, true)
         GD:ShowPopout("Guild-wide test", "Popup test", "GuildDB popup test from " .. player .. ".", "Interface/Icons/INV_Letter_15")
         print("GuildDB: Popup test sent to online GuildDB users.")
         return

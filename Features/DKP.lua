@@ -19,15 +19,22 @@ end
 function GD:GetDKPBucket()
     return self:IsDKPSoloTesting() and self.dkpSolo.data or self.bucket
 end
-function GD:SendDKPRecord(...)
-    if not self:IsDKPSoloTesting() then return self:SendRecord(...) end
+function GD:SendDKPRecord(kind, id, ts, author, content, urgent)
+    if self:IsDKPSoloTesting() then return end
+    if self.SendDKPResetMarker then self:SendDKPResetMarker() end
+    if self.EncodeDKPContent then content = self:EncodeDKPContent(content) end
+    return self:SendRecord(kind, id, ts, author, content, urgent)
 end
 function GD:RegisterDKPRecordHandler(kind, callback, limit)
-    self:RegisterRecordHandler(kind, function(...)
-        if not self:IsDKPSoloTesting() then return callback(...) end
-        local incoming = self.dkpSolo.incoming
-        incoming[#incoming + 1] = { callback = callback, args = { ... } }
-    end, limit)
+    local handler
+    handler = function(...)
+        if self:IsDKPSoloTesting() then
+            local incoming = self.dkpSolo.incoming
+            incoming[#incoming + 1] = { callback = handler, args = { ... } }
+        elseif self.RouteDKPRecord then return self:RouteDKPRecord(kind, callback, limit or 1200, ...)
+        else return callback(...) end
+    end
+    self:RegisterRecordHandler(kind, handler, (limit or 1200) + 100)
 end
 
 function GD:ToggleDKPSoloTest()
@@ -1045,7 +1052,11 @@ function GD:RefreshDKP()
     panel.search:SetTextColor(unpack(colors.text))
     panel.search:SetGuildDBFocusState(panel.search:HasFocus())
     panel.clearSearch:SetShown(panel.search:GetText() ~= ""); self:StyleButton(panel.clearSearch)
-    if self.RefreshDKPWorkspace and self:RefreshDKPWorkspace(panel) then return end
+    if self.RefreshDKPWorkspace and self:RefreshDKPWorkspace(panel) then
+        if panel.personalCard then panel.personalCard:Hide() end
+        return
+    end
+    if self.RefreshDKPPersonalCard then self:RefreshDKPPersonalCard(panel) end
     panel.footer:SetText(self:IsDKPSoloTesting() and "SOLO TEST: temporary data, no guild sync. /gd dkptest exits." or "Officers can award or take DKP. History records every adjustment.")
     for index, member in ipairs(rows) do
         local row = panel.rows[index]

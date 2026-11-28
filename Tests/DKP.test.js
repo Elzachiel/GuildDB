@@ -3,11 +3,12 @@ const fs=require('fs'), path=require('path');
 process.chdir(path.resolve(__dirname,'..'));
 const dependency=name=>require(process.env.GUILDDB_TEST_ROOT ? path.join(process.env.GUILDDB_TEST_ROOT,'node_modules',name) : name);
 const parse=dependency('luaparse');
-const files=['Features/DKP.lua','Features/DKPSystems.lua','Features/DKPMasterLoot.lua','Features/DKPLive.lua','Features/DKPWindows.lua','Features/Popouts.lua','Features/Settings.lua','Features/Recruitment.lua','Features/GuildInfo.lua','Features/RosterFilters.lua','UI/Main.lua','Core/Runtime.lua'];
+const files=['Features/DKP.lua','Features/DKPReset.lua','Features/DKPSystems.lua','Features/DKPMasterLoot.lua','Features/DKPLive.lua','Features/DKPWindows.lua','Features/Popouts.lua','Features/Settings.lua','Features/Recruitment.lua','Features/GuildInfo.lua','Features/RosterFilters.lua','UI/Main.lua','Core/Runtime.lua'];
 const sources=Object.fromEntries(files.map(name=>{const s=fs.readFileSync(name,'utf8');parse.parse(s,{luaVersion:'5.1'});return [name,s]}));
 const {lua,lauxlib,lualib,to_luastring,to_jsstring}=dependency('fengari');
 const L=lauxlib.luaL_newstate();lualib.luaL_openlibs(L);
 const setup=`
+RESET_SOURCE=${JSON.stringify(sources['Features/DKPReset.lua'])}
 MASTER_LOOT_SOURCE=${JSON.stringify(sources['Features/DKPMasterLoot.lua'])}
 LIVE_SOURCE=${JSON.stringify(sources['Features/DKPLive.lua'])}
 LIVE_TRANSPORT_SOURCE=${JSON.stringify('local _,GD=...; '+sources['Core/Runtime.lua'].slice(sources['Core/Runtime.lua'].indexOf('function GD:Encode'),sources['Core/Runtime.lua'].indexOf('function GD:NewRecord')))}
@@ -36,7 +37,7 @@ local function client(rank,name,bucket)
  function g:RegisterCommand() end
   g.recordHandlers=g.handlers
  assert(load(TRANSPORT_SOURCE))('GuildDB',g)
- active=g;assert(load(dkpSource))('GuildDB',g);assert(load(SYSTEM_SOURCE))('GuildDB',g);assert(load(MASTER_LOOT_SOURCE))('GuildDB',g);assert(load(LIVE_SOURCE))('GuildDB',g);assert(load(WINDOW_SOURCE))('GuildDB',g);assert(load(settingsSource))('GuildDB',g)
+ active=g;assert(load(dkpSource))('GuildDB',g);assert(load(RESET_SOURCE))('GuildDB',g);assert(load(SYSTEM_SOURCE))('GuildDB',g);assert(load(MASTER_LOOT_SOURCE))('GuildDB',g);assert(load(LIVE_SOURCE))('GuildDB',g);assert(load(WINDOW_SOURCE))('GuildDB',g);assert(load(settingsSource))('GuildDB',g)
  return g
 end
 local function deliver(target,record,sender)
@@ -1589,6 +1590,42 @@ do
 end
 print('Passed detailed bid acknowledgements and end-raid checklists: live/paused auctions, raid-scoped pending loot, cancel/review without writes, changed checklist/role/guild rejection, preserved auctions/delivery, one end bonus, and stop without bonus')
 print('Passed DKP comfort features: pause/resume freezes and persists time/bids/passes across clients/reload, stale snapshots rejected, expiry resumes once, winner emphasis, pending delivery/refund counts, clear searches, queue preview reordering and center reset')
+do
+ local function personalCardRegression()
+  local c=systemClient(1,'Officer One');active=c
+  function c:GetDKPRaidMembers() return {'Officer One-Realm','Member One-Realm'} end
+  function c:GetDKPParticipants() return {'Officer One-Realm','Member One-Realm'} end
+  assert(c:GrantDKPStartingBalance({'Officer One'}));assert(c:AwardDKP('Officer One',40,'Recent award'))
+  local _,_,reversed=c:AwardDKP('Officer One',60,'Reversed award');assert(c:ReverseDKPRecord(reversed,'Undo incorrect award'))
+  assert(c:DeductDKP('Officer One',25,'Correction'))
+  local _,_,old=c:AwardDKP('Officer One',10,'Old award');c.bucket.dkpAwards[old].ts=c:GetDKPTime()-8*86400
+  assert(c:AwardDKP('Member One',500,'Another character'))
+  local summary=c:GetDKPPersonalSummary();assert(summary.balance==1025 and summary.reserved==0 and summary.available==1025 and summary.earned==1040)
+  local _,_,auction=c:StartDKPAuction('19019',10,10,30);assert(auction)
+  assert(c:AcceptDKPBid(auction,'Officer One',200,'MS'));summary=c:GetDKPPersonalSummary()
+  assert(summary.reserved==200 and summary.available==825)
+  assert(c:AcceptDKPBid(auction,'Member One',300,'MS'));assert(c:GetDKPPersonalSummary().reserved==0)
+  assert(c:AcceptDKPBid(auction,'Officer One',400,'MS'));assert(c:SetDKPAuctionPaused(auction,true))
+  c.activeTab='DKP';c.frame={detailPanel=widget()}
+  for _,name in ipairs({'detailScroll','detailTitle','detailMeta','detailRule','detailBody','footer'}) do c.frame[name]=widget() end
+  c:RefreshDKP();local panel=c.frame.dkp;local card=panel.personalCard
+  assert(card.shown and card.values[1]:GetText()=='1025 DKP' and card.values[2]:GetText()=='+1040 DKP')
+  assert(card.values[3]:GetText()=='0 DKP' and #card.values==3)
+  panel.navigation.Auctions.scripts.OnClick();assert(not card.shown)
+  panel.navigation.History.scripts.OnClick();assert(not card.shown)
+  panel.navigation.Standings.scripts.OnClick();assert(card.shown)
+  assert(c:CancelDKPAuction(auction));c:RefreshDKP();assert(card.values[2]:GetText()=='+1040 DKP' and card.values[3]:GetText()=='0 DKP')
+  assert(c:RecordDKPLoot('Officer One','19019',25,'MS'));c:RefreshDKP()
+  assert(card.values[1]:GetText()=='1000 DKP' and card.values[3]:GetText()=='25 DKP')
+  local purchase=c:GetDKPAwardHistory(nil,'Loot')[1];assert(c:ReverseDKPRecord(purchase.id,'Refund test'));c:RefreshDKP()
+  assert(card.values[1]:GetText()=='1025 DKP' and card.values[2]:GetText()=='+1040 DKP' and card.values[3]:GetText()=='0 DKP')
+  assert(c:DeductDKP('Officer One',2000,'Negative balance check'));c:RefreshDKP()
+  assert(card.values[1]:GetText()=='-975 DKP' and card.values[2]:GetText()=='+1040 DKP' and card.values[3]:GetText()=='0 DKP')
+  c.rank=2;c:RefreshDKP();assert(card.shown and not panel.navigation.History.shown)
+ end
+ personalCardRegression()
+end
+print('Passed personal DKP card: balance, 7-day earnings and spending, refund exclusions, leading/outbid/paused accounting, navigation and negative balances')
 print('Passed live balance sync: awards/deductions/grants/raid adjustments ahead of background traffic, long encoded reasons/fragments, replay deduplication, standings and open bidding balances, history priority isolation')
 print('Passed live bid transport: single-message accepted deltas, FIFO ahead of sync/presence, reserved capacity, ordered large fragments, two bidder names and next-bid amounts update together for bidder and observer')
 do
@@ -1757,6 +1794,75 @@ do
  modernPreview.scripts.OnEnter(modernPreview);assert(GameTooltip.link==modernLink)
  GetItemInfo,ITEM_QUALITY_COLORS,GameTooltip,C_Item,GetItemInfoInstant=originalInfo,originalColors,originalTooltip,originalCItem,originalInstant
 end
+do
+ local function resetRegression()
+  local gm,off,member=systemClient(0,'Leader One'),systemClient(1,'Officer One'),systemClient(2,'Member One')
+  active=gm;assert(gm:CanResetDKP() and not off:CanResetDKP() and not member:CanResetDKP())
+  assert(not off:ResetAllDKP() and not member:ResetAllDKP())
+  assert(gm:AwardDKP('Member One',90,'Before reset'));local oldAward=gm.sent[#gm.sent]
+  deliver(member,oldAward,'Leader One');active=gm
+  local _,oldBackup=gm:ExportDKPBackup()
+  gm.bucket.dkpStartingBids['19019']={amount=275,label='Keep price',ts=now,by='Leader One-Realm'}
+  gm.bucket.dkpSystems={placeholder={kind='DKS'}};gm.bucket.dkpAccounts={legacy='account'}
+  gm.bucket.dkpAuctionQueues={host={{item='19019'}}};gm.bucket.dkpAuctionPopups={old=true}
+  gm.bucket.announcements={keep=true};gm.bucket.recruitmentLocal={keep=true}
+  local oldBucket=gm.bucket;local originalGDB=GDB;GDB={guilds={current=oldBucket}}
+  assert(gm:ResetAllDKP());local marker=gm.sent[#gm.sent]
+  assert(marker[1]=='DKRESET' and gm.bucket~=oldBucket and GDB.guilds.current==gm.bucket)
+  assert(gm:GetDKPBalance('Member One')==0 and next(gm.bucket.dkpAwards)==nil and next(gm.bucket.dkpSystems)==nil)
+  assert(next(gm.bucket.dkpAccounts)==nil and next(gm.bucket.dkpAuctionQueues)==nil and next(gm.bucket.dkpAuctionPopups)==nil)
+  assert(gm.bucket.dkpStartingBids['19019'].amount==275 and gm.bucket.dkpConfig.enabled)
+  assert(gm.bucket.announcements.keep and gm.bucket.recruitmentLocal.keep)
+  assert(not gm:ImportDKPBackup(oldBackup))
+  -- An officer cannot erase data even by claiming that the GM authored it.
+  deliver(member,marker,'Officer One');assert(member:GetDKPBalance('Member One')==90)
+  deliver(member,marker,'Member One');assert(member:GetDKPBalance('Member One')==90)
+  deliver(member,marker,'Leader One');assert(member:GetDKPBalance('Member One')==0)
+  deliver(member,oldAward,'Leader One');assert(member:GetDKPBalance('Member One')==0)
+  deliver(member,{'DKA','old-client',now+10,'Officer One-Realm','Member One-Realm\n999\nOld client'},'Officer One')
+  assert(member:GetDKPBalance('Member One')==0)
+  active=gm;assert(gm:AwardDKP('Member One',25,'After reset'));local freshAward=gm.sent[#gm.sent]
+  assert(freshAward[5]:find('GDBDKP:',1,true)==1)
+  deliver(member,freshAward,'Leader One');deliver(member,freshAward,'Leader One');assert(member:GetDKPBalance('Member One')==25)
+  deliver(member,marker,'Leader One');assert(member:GetDKPBalance('Member One')==25)
+  -- Data delivered ahead of its marker waits for the actual GM, then applies once.
+  local late=systemClient(2,'Member One');deliver(late,freshAward,'Leader One');assert(late:GetDKPBalance('Member One')==0)
+  deliver(late,marker,'Leader One');assert(late:GetDKPBalance('Member One')==25)
+  local reloaded=systemClient(2,'Member One',member.bucket)
+  deliver(reloaded,oldAward,'Leader One');assert(reloaded:GetDKPBalance('Member One')==25)
+  -- A pre-reset roster-deferred record captured the old bucket and stays discarded.
+  local deferred=systemClient(2,'Member One');rosterReady=false;deliver(deferred,oldAward,'Leader One');rosterReady=true
+  deliver(deferred,marker,'Leader One');event(deferred,'GUILD_ROSTER_UPDATE');assert(deferred:GetDKPBalance('Member One')==0)
+  active=gm;assert(gm:GrantDKPStartingBalance({'Member One'}));assert(gm:GetDKPBalance('Member One')==1025)
+  for _,c in ipairs({gm,member}) do
+   function c:GetDKPRaidMembers() return {'Leader One-Realm','Member One-Realm'} end
+   function c:GetDKPParticipants() return {'Leader One-Realm','Member One-Realm'} end
+  end
+  local start=#gm.sent;local opened,why,auction=gm:StartDKPAuction('19019',10,10,30);assert(opened,why)
+  broadcast(gm,start,{member},'Leader One');active=member
+  assert(member:SubmitDKPBid(auction,10,'MS'));local request=member.sent[#member.sent]
+  start=#gm.sent;deliver(gm,request,'Member One');broadcast(gm,start,{member},'Leader One');active=gm
+  assert(gm:GetDKPAuctionLeader(gm:GetDKPAuction(auction)).member=='Member One-Realm')
+  assert(gm:CloseDKPAuction(auction));assert(gm:AwardDKPAuction(auction,'Member One-Realm',10))
+  assert(gm:GetDKPBalance('Member One')==1015)
+  local _,newBackup=gm:ExportDKPBackup();assert(gm:ImportDKPBackup(newBackup));assert(gm:GetDKPBalance('Member One')==1015)
+  assert(gm:ResetAllDKP());local second=gm.sent[#gm.sent]
+  assert(second[2]~=marker[2]);deliver(member,second,'Leader One');deliver(member,freshAward,'Leader One')
+  assert(member:GetDKPBalance('Member One')==0)
+  -- Confirmation requires the phrase and checks both role and bucket again.
+  active=gm;assert(gm:ShowDKPReset());local form=gm.form;assert(not form.callback({'','wrong'}))
+  assert(form.callback({'','RESET DKP'}));local confirmation=gm.form.callback
+  gm.rank=1;assert(not confirmation());gm.rank=0
+  gm.activeTab='DKP';gm.frame={detailPanel=widget()}
+  for _,name in ipairs({'detailScroll','detailTitle','detailMeta','detailRule','detailBody','footer'}) do gm.frame[name]=widget() end
+  gm:RefreshDKP();gm.frame.dkp.navigation.Officer.scripts.OnClick()
+  assert(gm.frame.dkp.workspace.actions[5]:GetText()=='Reset All DKP' and gm.frame.dkp.workspace.actions[5].shown)
+  gm.rank=1;gm:RefreshDKP();assert(not gm.frame.dkp.workspace.actions[5].shown and not gm:ShowDKPReset())
+  GDB=originalGDB
+ end
+ resetRegression()
+end
+print('Passed GM-only DKP reset: zero balances/logs/queues, preserved settings/prices, spoof rejection, epoch replay/reload protection, delayed markers, roster deferral, fresh grants, backup isolation and confirmation permissions')
 print('Passed item previews: real auction setup card, hidden canonical ID, uncached-to-cached names/icons, epic rarity color/text, popup refresh and hover tooltips')
 print('Passed automatic boss awards: success vs wipe, current connected guild roster, first/repeat kill amounts, duplicate events, hosting officer only and recording required; popup/form layers stay above main window')
 print('Passed auction UI: quick/custom bid isolation, per-spec increments, All In/funds limits, countdown/soft close, theme updates, own/class-colored bids, forty scrollable bidders, withdrawals, host eligibility, live workspace and reopen/closed states')

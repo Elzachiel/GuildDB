@@ -4,6 +4,7 @@ GD:RegisterBucket("pvpKills", function() return {} end)
 GD:RegisterBucket("pvpDeaths", function() return {} end)
 GD:RegisterBucket("pvpTotals", function() return {} end)
 GD:RegisterBucket("pvpRivalries", function() return {} end)
+GD:RegisterBucket("pvpEnemyClasses", function() return {} end)
 GD:RegisterBucket("pvpSeason", function() return { name = "All-time", start = 0, ts = 0 } end)
 GD:RegisterBucket("pvpReset", function() return { ts = 0 } end)
 GD:RegisterBucket("pvpSeasons", function() return {} end)
@@ -400,9 +401,10 @@ function GD:GetPvPRivals(allTime, selectedStart, guildWide, sortByDeaths)
         end
     end
     local result = {}
+    local cutoff = time() - 3 * 86400
     for _, row in pairs(enemies) do
         row.kd = row.kills / math.max(1, row.deaths)
-        if not guildWide or row.deaths > 0 then result[#result + 1] = row end
+        if row.last > cutoff and (not guildWide or row.deaths > 0) then result[#result + 1] = row end
     end
     local primary, secondary = sortByDeaths and "deaths" or "kills", sortByDeaths and "kills" or "deaths"
     table.sort(result, function(a, b)
@@ -492,6 +494,22 @@ GD:RegisterEventHandler("PLAYER_UNGHOST", resetDeathTracking)
 local function normalizedName(name)
     local baseName = tostring(name or ""):match("^([^-]+)") or tostring(name or "")
     return baseName:lower():gsub("%s", "")
+end
+
+local enemyClassTokens = { WARRIOR=true, PALADIN=true, HUNTER=true, ROGUE=true, PRIEST=true,
+    DEATHKNIGHT=true, SHAMAN=true, MAGE=true, WARLOCK=true, MONK=true, DRUID=true, DEMONHUNTER=true, EVOKER=true }
+function GD:RememberPvPEnemyClass(name, class)
+    if not self.bucket or type(name) ~= "string" or name == "" or type(class) ~= "string" then return end
+    local token = class:upper():gsub("%s", "")
+    for file, localized in pairs(LOCALIZED_CLASS_NAMES_MALE or {}) do if localized == class then token = file; break end end
+    for file, localized in pairs(LOCALIZED_CLASS_NAMES_FEMALE or {}) do if localized == class then token = file; break end end
+    if not enemyClassTokens[token] then return end
+    self.bucket.pvpEnemyClasses = self.bucket.pvpEnemyClasses or {}
+    self.bucket.pvpEnemyClasses[normalizedName(name)] = token
+end
+function GD:GetPvPEnemyClass(name)
+    local classes = self.bucket and self.bucket.pvpEnemyClasses
+    return classes and classes[normalizedName(name)] or nil
 end
 
 local function recordKill(victim, victimLevel, outdoors)
@@ -776,6 +794,10 @@ local function capturePlayer(unit)
     local guid = unitValue(UnitGUID, unit)
     local name = unitValue(GetUnitName, unit) or unitValue(UnitName, unit)
     if type(guid) ~= "string" or type(name) ~= "string" or name == "" then return end
+    if UnitClass then
+        local ok, localized, token = pcall(UnitClass, unit)
+        if ok then GD:RememberPvPEnemyClass(name, readable(token) or readable(localized)) end
+    end
     local level = tonumber(unitValue(UnitLevel, unit)) or 0
     local seen = seenPlayers[guid] or {}
     seen.guid = guid

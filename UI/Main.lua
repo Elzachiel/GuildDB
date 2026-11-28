@@ -2337,7 +2337,7 @@ function GD:RefreshUI()
         elseif isRivals then
             ranking = self:GetPvPRivals(frame.pvpAllTime, frame.pvpSelectedStart, false, frame.pvpRivalDeaths)
             frame.pvpSummary:SetText("Your rivalries: enemies you defeat and enemies who kill you")
-            frame.pvpInfo:SetText("Kills: you defeated them  |  Deaths: they killed you  |  Use Seasons to change the period")
+            frame.pvpInfo:SetText("Kills: you defeated them  |  Deaths: they killed you  |  Hidden after 3 days without an encounter")
         elseif frame.pvpMyOnly then
             local own = ownScore
             ranking = own and { own } or {}
@@ -2392,7 +2392,8 @@ function GD:RefreshUI()
             row.player:SetText(self:Display(isRivals and score.name or leaderboardName(score.name)))
             row.pvpRank:SetText(not isRivals and (season.start or 0) > 0 and self:GetPvPRank(score.kills or 0) or "—")
             row.pvpRank:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
-            local classColor = not isRivals and RAID_CLASS_COLORS and RAID_CLASS_COLORS[classByName[characterKey(score.name)]]
+            local class = isRivals and self.GetPvPEnemyClass and self:GetPvPEnemyClass(score.name) or classByName[characterKey(score.name)]
+            local classColor = class and ((CUSTOM_CLASS_COLORS and CUSTOM_CLASS_COLORS[class]) or (RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]))
             if classColor then row.player:SetTextColor(classColor.r, classColor.g, classColor.b)
             else row.player:SetTextColor(CREAM[1], CREAM[2], CREAM[3]) end
             updatePvPNameStrike(row, not isRivals and self.guildName ~= nil and rosterComplete and not pvpIsGuildMember(score.name, guildMembers, characterKey))
@@ -2415,7 +2416,7 @@ function GD:RefreshUI()
         end
         for i = #ranking + 1, #frame.pvpRows do frame.pvpRows[i]:Hide() end
         if #ranking == 0 then
-            frame.pvpEmpty:SetText(not self.guildName and "Join a guild to see PvP stats." or isBounty and "No bounty activity yet. Three guild deaths to the same enemy opens a bounty." or isRivals and "No personal rivalries recorded in this period yet." or "No outdoor PvP kills recorded this season yet.")
+            frame.pvpEmpty:SetText(not self.guildName and "Join a guild to see PvP stats." or isBounty and "No bounty activity yet. Three guild deaths to the same enemy opens a bounty." or isRivals and "No personal rivalries in this period with an encounter in the last 3 days." or "No outdoor PvP kills recorded this season yet.")
             frame.pvpEmpty:Show()
         else
             frame.pvpEmpty:Hide()

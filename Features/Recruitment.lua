@@ -3,6 +3,16 @@ local _, GD = ...
 GD:RegisterTab("Recruitment", function() return "" end)
 
 local CONTACT_DELAY, PLAYER_DELAY, SKIP_DELAY, DAILY_LIMIT = 2, 86400, 3600, 50
+local WHO_FRESH_SECONDS = 120
+-- Runtime-only sightings: saved records must never imply online presence after reload.
+local sightings = setmetatable({}, { __mode = "k" })
+local function recentlySeen(db, id)
+    local seen = sightings[db] and sightings[db][id]
+    return seen ~= nil and time() >= seen and time() - seen <= WHO_FRESH_SECONDS
+end
+local function availability(db, id)
+    return recentlySeen(db, id) and "Seen in Who recently" or "Availability unknown - refresh Who"
+end
 local statuses = { "All", "New", "Contacted", "Replied", "Invited", "Skipped", "Do Not Contact" }
 local function clean(value, limit)
     return tostring(value or ""):gsub("|", " "):gsub("[\r\n]", " "):gsub("^%s+", ""):gsub("%s+$", ""):sub(1, limit)
@@ -123,9 +133,11 @@ function GD:GetRecruitCandidates(status, text, whoQuery)
         local isNew = record.status == "New" and not contacted(record) and not joined(record.name)
         local matchesStatus = (newView and isNew) or (contactView and contacted(record))
             or (not newView and not contactView and (not status or status == "All" or record.status == status))
-        -- The New queue includes previously found, untouched candidates as well as
-        -- fresh Who results. A pending/empty Who reply must not hide that queue.
-        if unguilded and inRange and (newView or contactView or inSearch) and matchesStatus and haystack:find(text, 1, true) then
+        -- Saved candidates are contact history, not a live online list. New only
+        -- includes this search's recent results; Who's result cap makes absence
+        -- insufficient evidence to label other saved players offline.
+        local freshNew = search and not draft and search.state == "complete" and search.ids[id] and recentlySeen(db, id)
+        if unguilded and inRange and (newView and freshNew or not newView and (contactView or inSearch)) and matchesStatus and haystack:find(text, 1, true) then
             records[#records + 1] = { id = id, record = record }
         end
     end
@@ -139,7 +151,7 @@ function GD:GetRecruitCandidates(status, text, whoQuery)
     elseif search then empty = "No candidates match this search and status." end
     if status == "Contacted" then empty = "No contacted candidates yet. Whispers and invites appear here automatically." end
     if status == "New" and not draft and (showSaved or (search and search.state == "complete")) then
-        empty = "No uncontacted, unguilded candidates match these levels. Use Search Who to refresh this range."
+        empty = "No recent uncontacted Who matches. Search Who to refresh; saved names are not proof someone is online."
     end
     return records, total, empty
 end
@@ -202,6 +214,7 @@ function GD:GetRecruitContactBlock(name, action)
     if action ~= "whisper" and action ~= "invite" then return "Invalid contact action." end
     if record.guild and record.guild ~= "" then return "That character is already in a guild." end
     if record.guildKnown == false then return "Guild status is unavailable. Refresh Who results before contacting this candidate." end
+    if record.whoSeen and not recentlySeen(db, key(record.name)) then return "Availability needs checking. Search Who again before contacting this candidate." end
     if record.status == "Do Not Contact" then return "Do Not Contact: restore this candidate before contacting them." end
     if joined(record.name) then return "That character is already in your guild." end
     if (record.skipUntil or 0) > time() then return "Skipped for another " .. math.ceil((record.skipUntil - time()) / 60) .. " minute(s)." end
@@ -324,6 +337,9 @@ function GD:ImportRecruitWho(search)
                 local saved, message, record = self:AddRecruitCandidate(name, class, level, zone)
                 if saved then
                     record.guild, record.guildKnown = "", true
+                    record.whoSeen = time()
+                    local db = database()
+                    sightings[db] = sightings[db] or {}; sightings[db][key(name)] = time()
                     search.ids[key(name)] = true
                     added = added + 1
                     if record.status == "New" and not contacted(record) then new = new + 1 end
@@ -331,7 +347,7 @@ function GD:ImportRecruitWho(search)
             end
         end
     end
-    search.state = "complete"
+    search.state, search.completedAt = "complete", time()
     search.message = added .. " unguilded candidate(s), " .. new .. " uncontacted. Levels: " .. search.query .. "."
     if rejected > 0 then search.message = search.message .. " " .. rejected .. " not saved: " .. (rejection or "Unknown error.") end
     if unknown > 0 then search.message = search.message .. " Guild information unavailable for " .. unknown .. "." end
@@ -619,6 +635,10 @@ local function build(frame)
         if self.elapsed < 1 then return end
         self.elapsed = 0
         if not allowed() then GD:RefreshUI(); return end
+        local search = currentSearch()
+        if search and search.completedAt and time() - search.completedAt > WHO_FRESH_SECONDS and self.expiredSearch ~= search then
+            self.expiredSearch = search; GD:RefreshRecruitment(); return
+        end
         updateContacts(self)
     end)
     panel.scroll:HookScript("OnSizeChanged", function() GD:LayoutRecruitment() end)
@@ -718,7 +738,7 @@ function GD:RefreshRecruitment()
         row.id = entry.id
         local record = entry.record
         row.name:SetText(self:Display(record.name))
-        row.meta:SetText(self:Display(statusText(record) .. " - " .. (record.level or "?") .. " " .. (record.class or "")))
+        row.meta:SetText(self:Display(statusText(record) .. " - " .. (record.level or "?") .. " " .. (record.class or "") .. " | " .. availability(db, entry.id)))
         local colors = self:GetAppearanceColors()
         row.name:SetTextColor(unpack(classColor(record, colors.text)))
         row.meta:SetTextColor(unpack(statusColor(record, colors.muted)))
@@ -1143,7 +1163,7 @@ function GD:RefreshRecruitPopout()
     panel.name:SetText(record and self:Display(record.name)
         or (self.recruitWhoPending and "Waiting for Who results..."
         or (search and search.state == "complete" and "No matching candidates" or "Choose Search Who to find players")))
-    panel.meta:SetText(record and self:Display(statusText(record) .. " - " .. (record.level or "?") .. " " .. (record.class or "")) or empty)
+    panel.meta:SetText(record and self:Display(statusText(record) .. " - " .. (record.level or "?") .. " " .. (record.class or "") .. " | " .. availability(db, panel.selected)) or empty)
     panel.preview:SetText(self:Display(expand(db.message, record and record.name or "{name}")))
     panel.reply:SetText(record and record.reply and self:Display("Reply: " .. record.reply) or "Replies from contacted candidates appear here.")
     local whisper = self:GetRecruitContactBlock(panel.selected, "whisper")
