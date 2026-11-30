@@ -166,21 +166,43 @@ end
 
 local registerPrefix
 
-function GD:PresenceName()
-    local name = self:PlayerName()
+local function resolvePresenceName(name)
     if not GetNumGuildMembers or not GetGuildRosterInfo then return name end
-    local wanted, candidate = peerNameKey(name), nil
+    local wanted, candidate, matches = peerNameKey(name), nil, 0
     for index = 1, GetNumGuildMembers(true) do
         local rosterName = GetGuildRosterInfo(index)
         if rosterName then
             if peerNameKey(rosterName) == wanted then return rosterName end
             if peerNameKey(rosterName:match("^(%S+)")) == wanted then
-                if candidate then return name end -- a shared first name is ambiguous
                 candidate = rosterName
+                matches = matches + 1
             end
         end
     end
-    return candidate or name
+    return matches == 1 and candidate or name
+end
+
+function GD:PresenceName()
+    return resolvePresenceName(self:PlayerName())
+end
+
+local function reconcilePresenceNames()
+    -- The first heartbeat may arrive before the roster, or from an older
+    -- client that reports only a first name. Resolve it once the roster arrives.
+    local live, saved = {}, {}
+    for sender, status in pairs(GD.addonPresence) do
+        local name = resolvePresenceName(sender)
+        if not live[name] or status.seen > live[name].seen then live[name] = status end
+    end
+    for _, record in pairs(GD.bucket.addonUsers) do
+        local name = resolvePresenceName(record.name)
+        local key = peerNameKey(name)
+        if not saved[key] or (record.lastSeen or 0) > (saved[key].lastSeen or 0) then
+            record.name = name
+            saved[key] = record
+        end
+    end
+    GD.addonPresence, GD.bucket.addonUsers = live, saved
 end
 
 function GD:GetLiveAddonVersion(name)
@@ -237,6 +259,7 @@ local function ensureBucket()
         GD.guildName, GD.bucket = nil, nil
         GD.guildKey, GD.addonPresence, GD.guildSession = nil, {}, nil
         GD.lastPresenceRequest, GD.presenceRequestPending = nil, nil
+        GD.presenceIdentity = nil
         GD.roster = {}
         if GD.RefreshUI then GD:RefreshUI() end
         return false
@@ -254,7 +277,14 @@ local function ensureBucket()
     for bucketKey, defaultValue in pairs(GD.bucketDefaults) do
         if type(GD.bucket[bucketKey]) ~= "table" then GD.bucket[bucketKey] = defaultValue() end
     end
-    GD:RememberAddonVersion(GD:PresenceName(), GD.version)
+    reconcilePresenceNames()
+    local identity = GD:PresenceName()
+    if identity ~= GD.presenceIdentity then
+        GD.presenceIdentity = identity
+        -- Do not wait for the next heartbeat when the full name becomes known.
+        GD.presenceRequestPending, GD.nextPresence = true, 0
+    end
+    GD:RememberAddonVersion(identity, GD.version)
     if changedGuild then
         GD.nextPresence = 0
         GD.lastPresenceRequest = nil
@@ -271,6 +301,11 @@ local function ensureBucket()
         C_Timer.After(10, function()
             if GD.bucket and GD.guildSession == session then GD:RequestSync() end
         end)
+        -- Guild info can become ready in the OnUpdate retry, after all login
+        -- events have fired. Start consumers even when no new game event follows.
+        for _, handler in ipairs(GD.eventHandlers.GUILDDB_GUILD_READY or {}) do
+            handler("GUILDDB_GUILD_READY")
+        end
     end
     if GD.RefreshUI then GD:RefreshUI() end
     return true
@@ -429,6 +464,7 @@ local function recordPresence(sender, version, character)
         local first = peerNameKey(character:match("^(%S+)") or character)
         if full == source or first == source then sender = character end
     end
+    sender = resolvePresenceName(sender)
     local now = GetTime and GetTime() or 0
     local known = GD:GetLiveAddonVersion(sender)
     GD.addonPresence[sender] = { version = version, seen = now }

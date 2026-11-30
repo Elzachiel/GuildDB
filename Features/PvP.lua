@@ -5,6 +5,7 @@ GD:RegisterBucket("pvpDeaths", function() return {} end)
 GD:RegisterBucket("pvpTotals", function() return {} end)
 GD:RegisterBucket("pvpRivalries", function() return {} end)
 GD:RegisterBucket("pvpEnemyClasses", function() return {} end)
+GD:RegisterBucket("pvpNemesisClears", function() return {} end)
 GD:RegisterBucket("pvpSeason", function() return { name = "All-time", start = 0, ts = 0 } end)
 GD:RegisterBucket("pvpReset", function() return { ts = 0 } end)
 GD:RegisterBucket("pvpSeasons", function() return {} end)
@@ -308,12 +309,13 @@ local function sendRivalry(row)
         row.start, row.kills, row.deaths, row.last, row.enemy }, "\n"))
 end
 
-local function recentRivalries(start, finish, owner)
+local function recentRivalries(start, finish, owner, after)
     local rows = {}
     for _, source in ipairs({ { "pvpKills", "victim", "kills" }, { "pvpDeaths", "killer", "deaths" } }) do
         for _, record in ipairs(GD.bucket[source[1]] or {}) do
             local enemy = record[source[2]]
             if enemy and record.ts > resetTime() and record.ts >= start and record.ts < finish
+                and (not after or record.ts > after)
                 and (not owner or rivalName(record.by) == rivalName(owner)) then
                 local key = rivalKey(start, record.by, enemy)
                 local row = rows[key] or { start = start, by = record.by, enemy = enemy, kills = 0, deaths = 0, last = 0 }
@@ -369,6 +371,14 @@ GD:RegisterRecordHandler("PV", function(_, ts, author, content)
     if GD.RefreshUI then GD:RefreshUI() end
 end)
 
+function GD:ClearPersonalNemesis()
+    if not self.bucket then return false, "Join a guild first." end
+    self.bucket.pvpNemesisClears = self.bucket.pvpNemesisClears or {}
+    self.bucket.pvpNemesisClears[rivalName(playerName())] = time()
+    if self.RefreshUI then self:RefreshUI() end
+    return true, "Your Nemesis board was cleared. PvP points, kills, deaths and season totals were kept."
+end
+
 function GD:GetPvPRivals(allTime, selectedStart, guildWide, sortByDeaths)
     if not self.bucket then return {} end
     self:SeedPvPRivalries()
@@ -380,9 +390,14 @@ function GD:GetPvPRivals(allTime, selectedStart, guildWide, sortByDeaths)
     end
     local start = allTime and 0 or season.start
     local finish = start > 0 and season.ends and season.ends > 0 and season.ends or math.huge
-    local rows = recentRivalries(start, finish)
+    local clearedAt = not guildWide and tonumber((self.bucket.pvpNemesisClears or {})[rivalName(playerName())]) or 0
+    clearedAt = clearedAt or 0
+    local rows = recentRivalries(start, finish, nil, clearedAt)
     for key, row in pairs(self.bucket.pvpRivalries) do
-        if row.start == start then
+        -- Personal clears are local view cutoffs, never guild-stat resets.
+        -- Cumulative snapshots contain pre-clear encounters, so use only new
+        -- encounter records afterward; replayed old history stays hidden.
+        if row.start == start and clearedAt == 0 then
             local recent = rows[key]
             rows[key] = { by = row.by, enemy = row.enemy,
                 kills = math.max(row.kills, recent and recent.kills or 0),

@@ -64,6 +64,8 @@ GuildDB remembers each character's last reported addon version in the saved data
 
 GuildDB announces its version and full character name at login and once per minute. Login and guild joins retry discovery during the first 25 seconds; opening GuildDB also requests replies from online peers. Older clients still receive the original version announcement. Use `/gd presence` to inspect prefix registration, outgoing announcements, and incoming guild packets when diagnosing detection problems.
 
+On a fresh install, delayed guild information starts settings discovery and rebuilds the roster during the same login. When the full roster arrives, early short-name version reports are matched to unique guild members and your full character name is announced again immediately. Shared first names require a full-name announcement to avoid identifying the wrong member.
+
 At login or UI reload, GuildDB prints a colored welcome message with `/gd` and your installed version. Use `/gd version` to display your installed version again.
 
 Select a member in Roster and choose a rank from Set Guild Rank. Each hardware click submits one secure rank step and refreshes the roster from the game. If the chosen rank is several steps away, the same control shows Continue to the chosen rank; click again after each confirmed step until it is reached. This avoids sending several commands against the same stale rank. Guild permissions still apply, and rank changes are unavailable during combat. The dropdown stays inside GuildDB and remains open during ordinary background refreshes.
@@ -72,7 +74,7 @@ PvP rankings use total eligible kills plus automatic bounty bonuses, regardless 
 
 ## Install for development
 
-Release versions use `0.2.NN`, starting at `0.2.01`. Increment the final number after every five completed addon features or fixes, keeping the TOC version and `GD.version` in sync. Track progress toward the next bump in AGENTS.md; instruction-only and documentation-only updates do not count.
+Release versions use `0.2.NN`, starting at `0.2.01`. Increment the final number after every 15 completed addon features or fixes, keeping the TOC version and `GD.version` in sync. Track progress toward the next bump in AGENTS.md; instruction-only and documentation-only updates do not count.
 
 Copy this folder into the client's `Interface/AddOns` directory, enable **GuildDB** on the AddOns screen, and join a guild.
 
@@ -100,6 +102,7 @@ Copy this folder into the client's `Interface/AddOns` directory, enable **GuildD
 - `/gd shout Player Name | Message` posts a shoutout.
 - `/gd map` explains live World Map pins; `/gd map clear` clears an old WoW waypoint.
 - Recruitment defaults to New: a queue of previously found or freshly imported candidates with no recorded whisper or invite. Pending, empty or timed-out Who searches keep untouched candidates visible. Who searches always use exactly the entered level or range; changing it immediately filters saved candidates to those levels too. Who results admit only unguilded players, and saved candidates are hidden if newer results show they joined a guild or their guild status is unavailable. Search summaries show unguilded and uncontacted counts. Contact history does not consume the 500-place New queue, and import capacity failures are shown explicitly. Recruitment candidate names use class colors, and contacted statuses stand out in green (replies in blue, Do Not Contact in red). The popout's Contacted dropdown option and the full window's Contacted filter include everyone previously whispered or invited, even after a reply or status change. This private contact history is independent of the current Who search. The recruiting popout can shrink to 320 x 440 while keeping its controls and replies visible.
+- Auto Recruit is available in the full recruitment window and popout for the GM and rank 1 officers. Run Search Who, save your whisper in Messages, then click Auto Recruit to whisper fresh, uncontacted matches from that search using the current level and text filters. The first whisper is submitted immediately when cooldowns allow, with five seconds between subsequent automatic whispers. Skip, Do Not Contact, guild membership, per-player cooldowns, and the shared 50-action daily limit still apply. Switching between Pop out and Full UI preserves the running queue and its filters; the popout shows live progress above older feedback. Stop Auto ends the queue; closing its active window, changing the search or saved template, losing permission, or reloading also stops it. Auto Recruit stays off after reload and never automatically sends guild invitations or ads. Each candidate is checked again before sending; Who sightings older than two minutes require a new search. Client permissions and message delivery still require an in-game check.
 - `/gd popout pvp`, `/gd popout level10` (also 20/30/40/50/60), or `/gd popout profession150` (also 225/300) previews a popout locally.
 - `/gd testpopout level` or `/gd testpopout profession` sends a milestone popup test to online GuildDB users (guild leader/rank 1).
 
@@ -229,7 +232,5 @@ Officer > Reset All DKP is visible only to the guild master, outside Solo Test. 
 Backup exports copyable text. Save it outside the game. Restore validates the current guild and reset generation plus all records, merges into staged data, and commits only when replay succeeds. It preserves existing entries and applies duplicate records once; invalid input or a replay error leaves original data intact. Successful restores synchronize the merged records through authorized officers. No Lua from a backup is executed.
 
 ### Verification
-
-The Node.js simulation in `Tests/DKP.test.js` uses `fengari` and `luaparse` as development-only dependencies; nothing in Tests is loaded by the game. Run `node Tests/DKP.test.js` when those packages are available to Node. Alternatively, install them in an external development folder and set `GUILDDB_TEST_ROOT` to that folder before running the test. It checks Lua 5.1 syntax, multi-client bids, permissions, out-of-order history, forty bidders and message size, timers, charges, reversals, separate character balances, grants, raid events, backup merges/rollback, and mocked UI forms/popup rendering.
 
 In-game acceptance test: update and reload on an officer and a member, form a raid, grant/select test DKP, run an auction, bid from the member, close and confirm it, then check both balances and Loot history. Test a reversal and a reload. Verify an actual boss-kill notification in your client before relying on automatic raid awards; the manual fallback remains available.

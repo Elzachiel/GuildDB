@@ -287,6 +287,7 @@ end
 GD:RegisterEventHandler("PLAYER_LOGIN", startFeatureSync)
 GD:RegisterEventHandler("PLAYER_GUILD_UPDATE", startFeatureSync)
 GD:RegisterEventHandler("PLAYER_ENTERING_WORLD", startFeatureSync)
+GD:RegisterEventHandler("GUILDDB_GUILD_READY", startFeatureSync)
 
 local function label(parent, text, x, y, font, list)
     local item = parent:CreateFontString(nil, "OVERLAY", font or "GameFontNormal")

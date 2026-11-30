@@ -61,7 +61,7 @@ local function applyAccent(frame)
         if row.selectedMarker then row.selectedMarker:SetColorTexture(r, g, b, 1) end
     end
     if frame.pvpTitleSeason then frame.pvpTitleSeason:SetTextColor(r, g, b) end
-    for _, key in ipairs({ "pvpMyButton", "pvpSeasonButton", "pvpDeleteButton", "pvpWipeButton", "pvpScopeButton", "contentActionButton", "profileEditButton", "rosterInviteButton", "rosterRankDropdown", "eventCreateButton", "eventCreateTypeButton" }) do
+    for _, key in ipairs({ "pvpMyButton", "pvpSeasonButton", "pvpDeleteButton", "pvpWipeButton", "pvpNemesisClear", "pvpScopeButton", "contentActionButton", "profileEditButton", "rosterInviteButton", "rosterRankDropdown", "eventCreateButton", "eventCreateTypeButton" }) do
         local button = frame[key]
         local combatRankControl = key == "rosterRankDropdown" and InCombatLockdown and InCombatLockdown()
         if not combatRankControl and button and button.GetObjectType and button:GetObjectType() == "Button" then
@@ -1380,6 +1380,19 @@ local function build()
         frame.detailScroll:SetVerticalScroll(0)
         GD:RefreshUI()
     end)
+    frame.pvpNemesisClear = CreateFrame("Button", nil, frame.detailPanel, "UIPanelButtonTemplate")
+    GD:StyleButton(frame.pvpNemesisClear)
+    frame.pvpNemesisClear:SetSize(142, 26)
+    frame.pvpNemesisClear:SetPoint("BOTTOMRIGHT", -18, 12)
+    frame.pvpNemesisClear:SetText("Clear My Nemesis")
+    frame.pvpNemesisClear:SetScript("OnClick", function()
+        if not GD.bucket then return end
+        local bucket, character = GD.bucket, GD:PlayerName()
+        GD:ConfirmAction("Clear your Nemesis board?", "Clear your personal Nemesis board across all seasons and all-time?\nNew encounters will populate it again.\nYour PvP points, kills, deaths, season totals and other players' boards are kept.", function()
+            if GD.bucket ~= bucket or GD:PlayerName() ~= character then return false, "Your guild or character changed. Open Nemesis again." end
+            return GD:ClearPersonalNemesis()
+        end, "Clear My Board")
+    end)
     frame.detailPanel:HookScript("OnSizeChanged", function(panel)
         local width = math.max(1, panel:GetWidth() - 28)
         local rivals = frame.pvpView and frame.pvpView ~= "Leaderboard"
@@ -2198,7 +2211,7 @@ function GD:RefreshUI()
     frame.detailScroll:ClearAllPoints()
     if isPvP then
         frame.detailScroll:SetPoint("TOPLEFT", 10, -218)
-        frame.detailScroll:SetPoint("BOTTOMRIGHT", -10, self:CanManagePvPSeason() and 54 or 12)
+        frame.detailScroll:SetPoint("BOTTOMRIGHT", -10, (self:CanManagePvPSeason() or frame.pvpView == "Nemesis") and 54 or 12)
     else
         frame.detailScroll:SetPoint("TOPLEFT", 10, -66)
         frame.detailScroll:SetPoint("BOTTOMRIGHT", -28, 54)
@@ -2208,6 +2221,7 @@ function GD:RefreshUI()
     end
     for _, button in ipairs(frame.pvpViewButtons) do button:SetShown(isPvP) end
     frame.pvpRivalSort:SetShown(isPvP and frame.pvpView == "Nemesis")
+    frame.pvpNemesisClear:SetShown(isPvP and frame.pvpView == "Nemesis")
     frame.eventCreateButton:SetShown(isEvents and self:CanManage())
     frame.eventCreateTypeButton:Hide()
     local actionVisible = active == "Profiles" or (active == "Polls" and self:CanManage()) or (active == "Announcements" and self:CanManage())
@@ -3017,6 +3031,7 @@ GD:RegisterEventHandler("GUILD_ROSTER_UPDATE", function(_, canRequest)
     build(); rebuildRoster()
 end)
 GD:RegisterEventHandler("PLAYER_GUILD_UPDATE", function() build(); rebuildRoster() end)
+GD:RegisterEventHandler("GUILDDB_GUILD_READY", function() build(); rebuildRoster() end)
 GD:RegisterEventHandler("PLAYER_REGEN_ENABLED", function() GD:RefreshUI() end)
 
 function GD:IsSyncResponder(requester)

@@ -4,6 +4,7 @@ GD:RegisterTab("Recruitment", function() return "" end)
 
 local CONTACT_DELAY, PLAYER_DELAY, SKIP_DELAY, DAILY_LIMIT = 2, 86400, 3600, 50
 local WHO_FRESH_SECONDS = 120
+local AUTO_WHISPER_DELAY = 5
 -- Runtime-only sightings: saved records must never imply online presence after reload.
 local sightings = setmetatable({}, { __mode = "k" })
 local function recentlySeen(db, id)
@@ -253,6 +254,117 @@ function GD:ContactRecruit(name, action)
     return true, "Contact submitted. Delivery and invitations are subject to game permissions."
 end
 
+local function autoWorkspaceOpen(panel)
+    return panel and ((panel == GD.recruitPopout and panel:IsShown())
+        or (GD.frame and GD.frame:IsShown() and GD.activeTab == "Recruitment" and GD.frame.recruitment == panel))
+end
+
+local function transferRecruitAuto(panel)
+    local session = GD.recruitAuto
+    if not session then return end
+    if panel.query:GetText() ~= session.query then
+        GD:StopRecruitAuto("search changed.")
+        return
+    end
+    if panel.search then panel.search:SetText(session.text) end
+    session.panel = panel
+end
+
+function GD:GetRecruitAutoSummary()
+    local session = self.recruitAuto
+    if session then
+        return "Auto Recruit: " .. session.sent .. "/" .. #session.queue .. " whispered; " .. session.skipped .. " skipped."
+    end
+end
+
+function GD:StopRecruitAuto(reason)
+    local session = self.recruitAuto
+    if not session then return true, "Auto Recruit is off." end
+    self.recruitAuto = nil
+    local message = "Auto Recruit stopped: " .. (reason or "stopped by you.") .. " " .. session.sent .. " whispered."
+    searchFeedback(message)
+    refresh()
+    return true, message
+end
+
+function GD:ToggleRecruitAuto(panel)
+    if self.recruitAuto then return self:StopRecruitAuto() end
+    local db, search = database(), currentSearch()
+    if not db or (self.GetSetting and not self:GetSetting("feature:Recruitment")) then
+        return false, "Only enabled GM/rank 1 recruiters can use Auto Recruit."
+    end
+    if not autoWorkspaceOpen(panel) then return false, "Open recruitment before starting Auto Recruit." end
+    if not search or search.state ~= "complete" or self.recruitWhoPending then
+        return false, "Run Search Who and wait for fresh results before starting Auto Recruit."
+    end
+    if not C_Timer or not C_Timer.After then return false, "Auto Recruit timers are unavailable on this client." end
+    if today(db) >= DAILY_LIMIT then return false, "Daily limit reached (50 contact actions)." end
+    local query = panel.query:GetText()
+    local text = panel.search and panel.search:GetText() or ""
+    local records = self:GetRecruitCandidates("New", text, query)
+    local queue = {}
+    for _, entry in ipairs(records) do
+        -- Never resume an old conversation or a manually skipped candidate.
+        if entry.record.status == "New" and not contacted(entry.record) then
+            if #expand(db.message, entry.record.name) > 255 then
+                return false, "Expanded whisper exceeds 255 bytes; shorten the saved template first."
+            end
+            queue[#queue + 1] = entry.id
+        end
+    end
+    if #queue == 0 then return false, "No fresh, uncontacted Who matches. Search Who again first." end
+    local session = { db = db, search = search, panel = panel, query = query, text = text,
+        message = db.message, queue = queue, index = 1, sent = 0, skipped = 0 }
+    self.recruitAuto = session -- Runtime only: reloads never resume automatic whispers.
+    local function step()
+        if GD.recruitAuto ~= session then return end
+        local panel = session.panel
+        local current = database()
+        if current ~= db or not autoWorkspaceOpen(panel)
+            or (GD.GetSetting and not GD:GetSetting("feature:Recruitment")) then
+            GD:StopRecruitAuto("recruitment closed or permissions changed."); return
+        end
+        if currentSearch() ~= search or GD.recruitWhoPending or panel.query:GetText() ~= query
+            or (panel.search and panel.search:GetText() or session.text) ~= text or db.message ~= session.message then
+            GD:StopRecruitAuto("search or saved message changed."); return
+        end
+        if today(db) >= DAILY_LIMIT then GD:StopRecruitAuto("daily contact limit reached."); return end
+        -- Manual contacts share this cooldown. Wait rather than discarding the queue.
+        local wait = (db.lastContact or 0) + CONTACT_DELAY - time()
+        if wait > 0 then C_Timer.After(wait, step); return end
+        while session.index <= #queue do
+            local id = queue[session.index]
+            session.index = session.index + 1
+            local record = db.candidates[id]
+            if record and record.status == "New" and not contacted(record)
+                and search.ids[id] and recentlySeen(db, id) and matchesLevel(search, record.level)
+                and not GD:GetRecruitContactBlock(id, "whisper") then
+                local ok, message = GD:ContactRecruit(id, "whisper")
+                if not ok then GD:StopRecruitAuto(message); return end
+                session.sent = session.sent + 1
+                if session.index > #queue then GD:StopRecruitAuto("queue finished."); return end
+                refresh()
+                C_Timer.After(AUTO_WHISPER_DELAY, step)
+                return
+            end
+            session.skipped = session.skipped + 1
+        end
+        GD:StopRecruitAuto("no eligible candidates remain.")
+    end
+    -- Check the window/session every second, while sending at most once per five seconds.
+    local function watch()
+        if GD.recruitAuto ~= session then return end
+        if not autoWorkspaceOpen(session.panel) or database() ~= db
+            or (GD.GetSetting and not GD:GetSetting("feature:Recruitment")) then
+            GD:StopRecruitAuto("recruitment closed or permissions changed."); return
+        end
+        C_Timer.After(1, watch)
+    end
+    C_Timer.After(1, watch)
+    step()
+    return true, self:GetRecruitAutoSummary() or "Auto Recruit finished."
+end
+
 function GD:SearchRecruits(query)
     local db = database()
     if not db then return false, "Only the GM and rank 1 officers can recruit." end
@@ -448,6 +560,8 @@ local function updateContacts(panel)
     panel.restore:SetEnabled(record ~= nil and record.status ~= "New")
     panel.saveNote:SetEnabled(record ~= nil)
     panel.contactInfo:SetText(record and GD:Display("Whisper: " .. (whisper or "Ready") .. "\nInvite: " .. (invite or "Ready")) or "")
+    panel.auto:SetText(GD.recruitAuto and "Stop Auto" or "Auto Recruit")
+    if GD.recruitAuto then panel.status:SetText(GD:GetRecruitAutoSummary()) end
 end
 
 local function build(frame)
@@ -497,6 +611,7 @@ local function build(frame)
         if page == "Candidates" then panel.candidatesTab = tab else panel.messagesTab = tab end
     end
     button(panel, "Pop out", 280, -68, 110, function() return GD:ShowRecruitPopout() end, panel)
+    panel.auto = button(panel, "Auto Recruit", 400, -68, 126, function() return GD:ToggleRecruitAuto(panel) end, panel)
 
     panel.findBox = card(panel.candidatesPage, "Find players", "Search Who for unguilded players, or add a full character name.")
     panel.findBox:SetPoint("TOPLEFT")
@@ -627,7 +742,7 @@ local function build(frame)
     panel.policyBox:SetPoint("TOPLEFT", 0, -312)
     panel.policyBox:SetPoint("TOPRIGHT", 0, -312)
     panel.policyBox:SetHeight(158)
-    panel.policy = text(panel.policyBox, "2 seconds between contacts; 24 hours per player per action; 50 actions/day.\nSkip: 1 hour. Do Not Contact: until explicitly restored. Ads: 5 minutes.\nAds, whispers and guild invites can be submitted during combat.\nSave templates before sending. Expanded messages must fit 255 bytes.", 14, -64, "muted")
+    panel.policy = text(panel.policyBox, "2 seconds between contacts; 24 hours per player per action; 50 actions/day.\nAuto Recruit: saved whisper every 5 seconds to fresh New Who matches.\nSkip: 1 hour. Do Not Contact: until restored. Ads: 5 minutes.\nSave templates before sending. Expanded messages must fit 255 bytes.", 14, -64, "muted")
     panel.policy:SetPoint("TOPRIGHT", -14, -64)
     panel.policy:SetHeight(82)
     panel:SetScript("OnUpdate", function(self, elapsed)
@@ -642,6 +757,9 @@ local function build(frame)
         updateContacts(self)
     end)
     panel.scroll:HookScript("OnSizeChanged", function() GD:LayoutRecruitment() end)
+    panel:HookScript("OnHide", function()
+        if GD.recruitAuto and GD.recruitAuto.panel == panel then GD:StopRecruitAuto("recruitment closed.") end
+    end)
     frame.recruitment = panel
     return panel
 end
@@ -701,7 +819,7 @@ function GD:RefreshRecruitment()
         panel.message:SetText(db.message)
         panel.ad:SetText(db.ad)
         panel.note:SetText("")
-        panel.status:SetText("Each whisper, invite, and ad requires your click.")
+        panel.status:SetText("Auto Recruit whispers fresh New Who matches using your saved message. Invites and ads use their buttons.")
     end
     local records, total, empty = self:GetRecruitCandidates(panel.filter, panel.search:GetText(), panel.query:GetText())
     if panel.selected then
@@ -870,7 +988,8 @@ local function buildPopout()
     panel.buttons = {}
     local drag = CreateFrame("Frame", nil, panel)
     drag:SetPoint("TOPLEFT")
-    drag:SetPoint("TOPRIGHT", -42, 0)
+    -- Keep the mouse-enabled drag surface clear of Auto Recruit and Close.
+    drag:SetPoint("TOPRIGHT", -180, 0)
     drag:SetHeight(34)
     drag:EnableMouse(true)
     drag:RegisterForDrag("LeftButton")
@@ -901,6 +1020,9 @@ local function buildPopout()
         panel.buttons[#panel.buttons + 1] = control
         return control
     end
+    panel.auto = action("Auto Recruit", 0, 0, 126, function() return GD:ToggleRecruitAuto(panel) end)
+    panel.auto:ClearAllPoints()
+    panel.auto:SetPoint("TOPRIGHT", -42, -6)
     panel.searchWho = action("Search Who", 258, -60, 110, function()
         panel.query:ClearFocus()
         panel.viewMenu:Hide()
@@ -970,7 +1092,12 @@ local function buildPopout()
         GD.activeTab = "Recruitment"
         GD:Open()
         local main = GD.frame and GD.frame.recruitment
-        if main then main.query:SetText(panel.query:GetText()); main.selected = panel.selected; main.filter = panel.filter or "All"; GD:RefreshUI() end
+        if main then
+            main.query:SetText(panel.query:GetText())
+            main.selected, main.filter = panel.selected, panel.filter or "All"
+            transferRecruitAuto(main)
+            GD:RefreshUI()
+        end
         panel:Hide()
         return true
     end)
@@ -1105,6 +1232,7 @@ local function buildPopout()
         if panel.elapsed >= 1 then panel.elapsed = 0; GD:RefreshRecruitPopout() end
     end)
     panel:SetScript("OnHide", function()
+        if GD.recruitAuto and GD.recruitAuto.panel == panel then GD:StopRecruitAuto("recruitment closed.") end
         panel.viewMenu:Hide()
         panel.candidateMenu:Hide()
         panel:StopMovingOrSizing()
@@ -1176,7 +1304,9 @@ function GD:RefreshRecruitPopout()
     panel.candidateButton:SetEnabled(#records > 0)
     panel.searchWho:SetEnabled(self.recruitWhoPending == nil)
     panel.searchWho:SetText(self.recruitWhoPending and "Searching..." or "Search Who")
-    panel.status:SetText((panel.feedback and (panel.feedbackUntil or 0) > time()) and panel.feedback
+    panel.auto:SetText(self.recruitAuto and "Stop Auto" or "Auto Recruit")
+    panel.status:SetText(self:GetRecruitAutoSummary()
+        or ((panel.feedback and (panel.feedbackUntil or 0) > time()) and panel.feedback)
         or (record and ("Whisper: " .. (whisper or "Ready") .. "\nInvite: " .. (invite or "Ready"))
         or (search and search.state == "complete" and search.message) or empty))
 end
@@ -1200,6 +1330,7 @@ function GD:ShowRecruitPopout()
     if position then panel:SetPoint(position.point, UIParent, position.relativePoint, position.x, position.y)
     else panel:SetPoint("CENTER") end
     panel:Show()
+    transferRecruitAuto(panel)
     self:RefreshRecruitPopout()
     if self.frame then self.frame:Hide() end
     return true, "Compact recruiting opened. Drag its title to move it or its bottom-right corner to resize."
