@@ -107,7 +107,7 @@ function GD:ShowDKPRules()
     for _, rule in ipairs(gearPrices) do
         fields[#fields + 1] = { label = rule.label, value = rule.amount .. " DKP", readOnly = true }
     end
-    fields[#fields + 1] = { label = "Raid rewards (officer-reviewed awards)", value = "Starting grant: 1,000 DKP once per character\nBoss kill: 20 DKP; guild-first kill: 30 total\nOn time: 10 DKP; stayed until end: 10 DKP", multiline = true, readOnly = true, max = 500 }
+    fields[#fields + 1] = { label = "Raid rewards (Guild Master awards)", value = "Starting grant: 1,000 DKP once per character\nBoss kill: 20 DKP; guild-first kill: 30 total\nOn time: 10 DKP; stayed until end: 10 DKP", multiline = true, readOnly = true, max = 500 }
     self.ShowInputForm("Guild DKP Prices and Rewards", fields, function() return true end, "Close")
 end
 
@@ -162,6 +162,13 @@ GD:RegisterEventHandler("GUILD_ROSTER_UPDATE", function() classRoster = nil end)
 
 function GD:CanConfigureDKP()
     return self:GetDKPBucket() ~= nil and self:CanManage()
+end
+
+function GD:CanAdjustDKP()
+    if not self:GetDKPBucket() or not GetGuildInfo then return false end
+    local guild, _, rank = GetGuildInfo("player")
+    local member, rosterRank = self:GetDKPGuildMember(self:PlayerName())
+    return guild == self.guildName and rank == 0 and member ~= nil and rosterRank == 0
 end
 
 function GD:IsDKPEnabled()
@@ -292,6 +299,23 @@ local function validReason(reason)
     return type(reason) == "string" and #reason <= 160 and not reason:find("%c") and reason:find("%S") ~= nil
 end
 
+local notificationSessionStarted = GD:GetDKPTime()
+function GD:NotifyDKPAward(record)
+    if not self.ShowPopout or not self:IsDKPEnabled() or not record or record.amount <= 0 then return false end
+    if record.id:sub(1, 10) == "dkp:start:" then return false end
+    local player = self:GetDKPGuildMember(self:PlayerName()) or self:PlayerName()
+    if nameKey(record.member) ~= nameKey(player) then return false end
+    -- Saved history predating this login must never produce reward popups.
+    local now = self:GetDKPTime()
+    if record.ts <= notificationSessionStarted or record.ts > now + 5 or now - record.ts > 60 then return false end
+    local prefix = self:IsDKPSoloTesting() and "SOLO TEST - " or ""
+    self:ShowPopout("DKP award", prefix .. "+" .. record.amount .. " DKP",
+        self:Display(record.reason) .. "\nAwarded by " .. self:Display(record.by)
+            .. "\nYour total: " .. balanceFor(player) .. " DKP",
+        "Interface/Icons/INV_Misc_Coin_01", nil, 8)
+    return true
+end
+
 local function applyAward(record, quiet)
     local awards = GD:GetDKPBucket().dkpAwards or {}
     if awards[record.id] then
@@ -313,6 +337,7 @@ local function applyAward(record, quiet)
     GD:GetDKPBucket().dkpBalances = GD:GetDKPBucket().dkpBalances or {}
     awards[record.id] = record
     GD:GetDKPBucket().dkpBalances[nameKey(record.member)] = rawBalance(record.member) + record.amount
+    GD:NotifyDKPAward(record)
     if GD.OnDKPLedgerChanged then GD:OnDKPLedgerChanged() end
     if not quiet then refresh() end
     return true
@@ -336,7 +361,7 @@ end
 
 function GD:ValidateDKPAward(member, amount, reason, deduction)
     if not self:IsDKPEnabled() then return false, "Enable DKP for this guild first." end
-    if not self:CanConfigureDKP() then return false, "Only the GM or rank 1 officers can adjust DKP." end
+    if not self:CanAdjustDKP() then return false, "Only the Guild Master can award or take DKP." end
     local canonical = rosterMember(member)
     if not canonical then return false, "Select a current guild member. Refresh the guild roster if necessary." end
     amount = tonumber(amount)
@@ -384,7 +409,7 @@ function GD:HasDKPStartingGrant(member)
 end
 
 function GD:GrantDKPStartingBalance(members)
-    if not self:IsDKPEnabled() or not self:CanConfigureDKP() then return false, "Only the GM or rank 1 officers can grant starting DKP while DKP is enabled." end
+    if not self:IsDKPEnabled() or not self:CanAdjustDKP() then return false, "Only the Guild Master can grant starting DKP while DKP is enabled." end
     if type(members) ~= "table" or #members == 0 then return false, "Select at least one guild member." end
     local records, seen, skipped = {}, {}, 0
     local author, ts = rosterMember(self:PlayerName()) or self:PlayerName(), GD:GetDKPTime()
@@ -411,7 +436,7 @@ function GD:GrantDKPStartingBalance(members)
 end
 
 function GD:ShowDKPStartingGrantForm()
-    if not self:IsDKPEnabled() or not self:CanConfigureDKP() then return end
+    if not self:IsDKPEnabled() or not self:CanAdjustDKP() then return end
     local bucket, members = self:GetDKPBucket(), {}
     for _, row in ipairs(self:GetDKPStandings()) do
         if not self:HasDKPStartingGrant(row.name) then members[#members + 1] = row.name end
@@ -423,7 +448,7 @@ function GD:ShowDKPStartingGrantForm()
         { label = "Select raiders to receive starting DKP (exclude their alts)", checklist = members, value = {} },
     }, function(values)
         if self:GetDKPBucket() ~= bucket then return false, "Your guild changed. Reopen Starting DKP." end
-        if not self:IsDKPEnabled() or not self:CanConfigureDKP() then return false, "DKP access changed. Reopen Starting DKP." end
+        if not self:IsDKPEnabled() or not self:CanAdjustDKP() then return false, "Only the Guild Master can grant starting DKP." end
         local selected, seen = {}, {}
         for _, name in ipairs(values[2] or {}) do
             local canonical = rosterMember(name)
@@ -645,7 +670,7 @@ end
 
 function GD:ValidateDKPRaidAward(members, amount, reason)
     if not self:IsDKPEnabled() then return false, "Enable DKP for this guild first." end
-    if not self:CanConfigureDKP() then return false, "Only the GM or rank 1 officers can award raid DKP." end
+    if not self:CanAdjustDKP() then return false, "Only the Guild Master can award raid DKP." end
     if type(members) ~= "table" or #members < 1 or #members > 40 then return false, "Select at least one raid member." end
     local current, selected, seen = {}, {}, {}
     for _, name in ipairs(self:GetDKPRaidMembers()) do current[nameKey(name)] = true end
@@ -686,7 +711,7 @@ function GD:AwardRaidDKP(members, amount, reason)
 end
 
 function GD:ShowDKPRaidRewardPicker()
-    if not self:IsDKPEnabled() or not self:CanConfigureDKP() then return end
+    if not self:IsDKPEnabled() or not self:CanAdjustDKP() then return end
     local bucket, options, presets = self:GetDKPBucket(), {}, {}
     for _, reward in ipairs(raidRewards) do
         options[#options + 1] = reward.label
@@ -698,7 +723,7 @@ function GD:ShowDKPRaidRewardPicker()
         { label = "Choose an award", options = options, value = options[1] },
     }, function(values)
         if self:GetDKPBucket() ~= bucket then return false, "Your guild changed. Reopen DKP Awards." end
-        if not self:IsDKPEnabled() or not self:CanConfigureDKP() then return false, "DKP access changed. Reopen DKP Awards." end
+        if not self:IsDKPEnabled() or not self:CanAdjustDKP() then return false, "Only the Guild Master can award DKP." end
         if values[1] == "Starting balance - 1,000 DKP once" then self:ShowDKPStartingGrantForm()
         else
             if presets[values[1]] and self.GetDKPActiveRaid and self:GetDKPActiveRaid() then
@@ -711,7 +736,7 @@ function GD:ShowDKPRaidRewardPicker()
 end
 
 function GD:ShowDKPRaidAwardForm(preset)
-    if not self:IsDKPEnabled() or not self:CanConfigureDKP() then return end
+    if not self:IsDKPEnabled() or not self:CanAdjustDKP() then return end
     local bucket, members = self:GetDKPBucket(), self:GetDKPRaidMembers()
     if #members == 0 then
         print("GuildDB: Join a raid with guild members first. Refresh the guild roster if necessary.")
@@ -758,9 +783,8 @@ local function receiveAward(id, ts, author, content, sender, deduction)
         } end
         return
     end
-    -- Only currently authorized officers may send/attest award history. A member
-    -- cannot obtain write access by placing an officer's name in the payload.
-    if rank > 1 then return end
+    -- Only the current Guild Master may publish or attest manual adjustments.
+    if rank ~= 0 then return end
     applyAward({ id = id, ts = ts, by = author, member = member, amount = deduction and -amount or amount, reason = reason })
 end
 GD:RegisterDKPRecordHandler("DKA", receiveAward, 300)
@@ -823,7 +847,7 @@ function GD:GetDKPAwardHistory(query, category)
 end
 
 function GD:ShowDKPAwardForm(member, deduction)
-    if not self:IsDKPEnabled() or not self:CanConfigureDKP() then return end
+    if not self:IsDKPEnabled() or not self:CanAdjustDKP() then return end
     local bucket, canonical = self:GetDKPBucket(), rosterMember(member)
     if not canonical then return end
     self.ShowInputForm(deduction and "Take DKP" or "Award DKP", {
@@ -944,8 +968,7 @@ local function buildStandings(frame)
         end
         local popup, colors = panel.historyMenu, GD:GetAppearanceColors()
         popup.bucket = GD:GetDKPBucket()
-        popup.menu:SetBackdropColor(colors.panel[1], colors.panel[2], colors.panel[3], 1)
-        popup.menu:SetBackdropBorderColor(unpack(colors.accent))
+        GD:StyleSurface(popup.menu)
         for category, control in pairs(popup.options) do GD:StyleButton(control, category == (panel.historyCategory or "All") and "primary" or nil) end
         popup:SetShown(not popup:IsShown())
     end)
@@ -958,20 +981,18 @@ local function buildStandings(frame)
     panel.searchLabel:SetText("Search name or class")
     panel.search = CreateFrame("EditBox", nil, panel, "BackdropTemplate")
     panel.search:SetPoint("TOPLEFT", 16, -94)
-    panel.search:SetPoint("TOPRIGHT", -80, -94)
+    panel.search:SetPoint("TOPRIGHT", -16, -94)
     panel.search:SetHeight(26)
     panel.search:SetAutoFocus(false)
     panel.search:SetMaxLetters(100)
     GD:StyleEditBox(panel.search)
-    panel.clearSearch = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-    panel.clearSearch:SetSize(56, 26); panel.clearSearch:SetPoint("TOPRIGHT", -16, -93); panel.clearSearch:SetText("Clear")
-    panel.clearSearch:SetScript("OnClick", function() panel.search:SetText(""); panel.search:ClearFocus(); GD:RefreshDKP() end)
     panel.search:SetScript("OnEscapePressed", function(input) input:ClearFocus(); frame:Hide(); if GD.CloseWindowsOnEscape then GD:CloseWindowsOnEscape() end end)
     panel.search:SetScript("OnTextChanged", function()
         panel.scroll:SetVerticalScroll(0)
         if panel.workspace then panel.workspace.scroll:SetVerticalScroll(0) end
         GD:RefreshDKP()
     end)
+    panel.clearSearch = GD:StyleSearchBox(panel.search)
     panel.nameHeader = text(panel, "GameFontNormal", 24, -170)
     panel.nameHeader:SetText("Guild member")
     panel.pointsHeader = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -1020,7 +1041,7 @@ function GD:RefreshDKP()
     local rows, total
     if panel.historyMode then rows = self:GetDKPAwardHistory(panel.search:GetText(), panel.historyCategory); total = #self:GetDKPAwardHistory(nil, panel.historyCategory)
     else rows, total = self:GetDKPStandings(panel.search:GetText()) end
-    local canAward = self:CanConfigureDKP() and not panel.historyMode and (not panel.section or panel.section == "Raids")
+    local canAward = self:CanAdjustDKP() and not panel.historyMode and (not panel.section or panel.section == "Raids")
     local colors = self:GetAppearanceColors()
     local width = math.max(100, panel.scroll:GetWidth())
     panel.content:SetWidth(width)
@@ -1035,7 +1056,7 @@ function GD:RefreshDKP()
     self:StyleButton(panel.history, panel.historyMode and "primary" or nil)
     panel.searchLabel:SetText(panel.historyMode and "Search member, officer or reason" or "Search name or class")
     panel.historyFilter:SetShown(panel.historyMode and not panel.section)
-    panel.historyFilter:SetText((panel.historyCategory or "All") .. " v"); self:StyleButton(panel.historyFilter)
+    panel.historyFilter:SetText(panel.historyCategory or "All"); self:StyleDropdown(panel.historyFilter)
     panel.nameHeader:ClearAllPoints(); panel.nameHeader:SetPoint("TOPLEFT", panel.historyMode and 152 or 24, -170)
     panel.nameHeader:SetText(panel.historyMode and "Adjustment details" or "Guild member")
     panel.summary:SetText(#rows .. " / " .. total .. (panel.historyMode and " adjustments" or " members") .. "  |  Your DKP: " .. self:GetDKPBalance(self:PlayerName()))
@@ -1044,20 +1065,21 @@ function GD:RefreshDKP()
     panel.summary:SetWidth(math.max(100, frame.detailPanel:GetWidth() - ((canAward or showSync) and 140 or 32)))
     panel.raidAward:SetShown(canAward)
     self:StyleButton(panel.raidAward)
-    panel.title:SetTextColor(unpack(colors.accent))
-    panel.summary:SetTextColor(unpack(colors.text))
+    panel.title:SetTextColor(unpack(colors.text))
+    panel.summary:SetTextColor(unpack(colors.muted))
+    self:LayoutPanelHeader(panel, { panel.startingBids, panel.history }, (canAward or showSync) and 140 or nil, true)
     for _, label in ipairs({ panel.searchLabel, panel.nameHeader, panel.pointsHeader, panel.empty, panel.footer }) do label:SetTextColor(unpack(colors.muted)) end
     panel.footer:SetWidth(math.max(100, frame.detailPanel:GetWidth() - 32))
     panel.search:SetBackdropColor(unpack(colors.panel))
     panel.search:SetTextColor(unpack(colors.text))
     panel.search:SetGuildDBFocusState(panel.search:HasFocus())
-    panel.clearSearch:SetShown(panel.search:GetText() ~= ""); self:StyleButton(panel.clearSearch)
+    self:StyleSearchBox(panel.search)
     if self.RefreshDKPWorkspace and self:RefreshDKPWorkspace(panel) then
         if panel.personalCard then panel.personalCard:Hide() end
         return
     end
     if self.RefreshDKPPersonalCard then self:RefreshDKPPersonalCard(panel) end
-    panel.footer:SetText(self:IsDKPSoloTesting() and "SOLO TEST: temporary data, no guild sync. /gd dkptest exits." or "Officers can award or take DKP. History records every adjustment.")
+    panel.footer:SetText(self:IsDKPSoloTesting() and "SOLO TEST: temporary data, no guild sync. /gd dkptest exits." or "Only the Guild Master can award, grant or take DKP. History records every adjustment.")
     for index, member in ipairs(rows) do
         local row = panel.rows[index]
         if not row then
@@ -1132,6 +1154,7 @@ function GD:RefreshDKP()
     panel.empty:SetText(panel.historyMode and (total == 0 and "No DKP adjustments yet." or "No adjustments match your search.")
         or (total == 0 and "Waiting for the guild roster..." or "No guild members match your search."))
     panel.empty:SetWidth(math.max(1, width - 16))
+    self:StyleEmptyState(panel.empty)
     self:StyleScrollFrame(panel.scroll)
 end
 

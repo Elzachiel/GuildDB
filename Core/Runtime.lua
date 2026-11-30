@@ -2,13 +2,64 @@
 local ADDON, GD = ...
 _G.GuildDB = GD
 
-GD.version = "0.2.68"
+GD.version = "0.2.70"
 -- New-member tracking begins with this release; keep this anchor on later bumps.
 GD.recentJoinsVersion = "0.1.88"
 GD.recentJoinsStart = 1795285809
 GD.prefix = "GDB"
 GD.maxItems = 60
 GD.tabs = { "Home", "Roster" }
+GD.UI = { padding = 16, cardPadding = 14, gap = 12, controlGap = 8, controlHeight = 26 }
+
+function GD:LayoutControlRow(parent, controls, x, y, width)
+    local gap, height = self.UI.controlGap, self.UI.controlHeight
+    local size = math.max(1, (width - gap * (#controls - 1)) / math.max(1, #controls))
+    for index, control in ipairs(controls) do
+        control:ClearAllPoints()
+        control:SetPoint("TOPLEFT", parent, "TOPLEFT", x + (index - 1) * (size + gap), y)
+        control:SetSize(size, height)
+    end
+end
+-- Header actions are listed from right to left; hidden actions reserve no space.
+function GD:LayoutPanelHeader(panel, actions, summaryRight, noDivider)
+    local ui, colors = self.UI, self:GetAppearanceColors()
+    local right = ui.padding
+    for _, action in ipairs(actions or {}) do
+        if action:IsShown() then
+            action:ClearAllPoints()
+            action:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -right, -ui.padding)
+            action:SetHeight(ui.controlHeight)
+            right = right + action:GetWidth() + ui.controlGap
+        end
+    end
+    panel.title:ClearAllPoints()
+    panel.title:SetPoint("TOPLEFT", panel, "TOPLEFT", ui.padding, -ui.padding)
+    panel.title:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -right, -ui.padding)
+    panel.title:SetHeight(ui.controlHeight)
+    panel.title:SetJustifyH("LEFT")
+    panel.title:SetJustifyV("MIDDLE")
+    panel.title:SetWordWrap(false)
+    panel.title:SetTextColor(unpack(colors.text))
+    if panel.summary then
+        panel.summary:ClearAllPoints()
+        panel.summary:SetPoint("TOPLEFT", panel, "TOPLEFT", ui.padding, -44)
+        panel.summary:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -(summaryRight or ui.padding), -44)
+        panel.summary:SetHeight(16)
+        panel.summary:SetJustifyH("LEFT")
+        panel.summary:SetWordWrap(false)
+        panel.summary:SetTextColor(unpack(colors.muted))
+        if not noDivider then
+            if not panel.headerDivider then
+                panel.headerDivider = panel:CreateTexture(nil, "ARTWORK")
+                panel.headerDivider:SetPoint("TOPLEFT", ui.padding, -62)
+                panel.headerDivider:SetPoint("TOPRIGHT", -ui.padding, -62)
+                panel.headerDivider:SetHeight(1)
+            end
+            panel.headerDivider:SetColorTexture(colors.border[1], colors.border[2], colors.border[3], 0.55)
+        end
+    end
+end
+
 GD.activeTab = "Home"
 GD.bucketDefaults = {}
 GD.recordHandlers = {}
@@ -29,6 +80,23 @@ GD.addonPresence = {}
 GD.syncRequests = {}
 GD.syncOffers = {}
 GD.syncServed = {}
+
+function GD:GetSyncStatus()
+    if not self.bucket then
+        if IsInGuild and IsInGuild() then return "Waiting for guild information", "waiting" end
+        return "Join a guild to sync", "unguilded"
+    end
+    local status = self.syncStatus
+    if status and status.state == "current" then return "Up to date", "current" end
+    if status and status.state == "syncing" then return "Syncing...", "syncing" end
+    return "Waiting for a guild member", "waiting"
+end
+
+function GD:SetSyncStatus(state, peer)
+    self.syncStatus = { state = state, peer = peer,
+        completedAt = state == "current" and time() or nil }
+    if self.RefreshSyncIndicator then self:RefreshSyncIndicator() end
+end
 
 local chatPrefix = "|cffb19cffGuildDB:|r "
 
@@ -89,6 +157,21 @@ function GD:PlayerName()
     return UnitName and UnitName("player") or "Guild member"
 end
 
+function GD:QueueUIRefresh()
+    if self.uiRefreshQueued then return end
+    self.uiRefreshQueued = true
+    local function update()
+        self.uiRefreshQueued = nil
+        if self.frame and self.frame:IsShown() then
+            if not self.RefreshVisibleRosterRows or not self:RefreshVisibleRosterRows() then
+                if self.RefreshUI then self:RefreshUI() end
+            end
+        end
+        if self.recruitPopout and self.recruitPopout:IsShown() and self.RefreshRecruitPopout then self:RefreshRecruitPopout() end
+    end
+    if C_Timer and C_Timer.After then C_Timer.After(0, update) else update() end
+end
+
 function GD:StoreRecord(bucketKey, record, kind, content)
     if not self.bucket then return end
     local list = self.bucket[bucketKey]
@@ -98,7 +181,7 @@ function GD:StoreRecord(bucketKey, record, kind, content)
     table.insert(list, 1, record)
     while #list > self.maxItems do table.remove(list) end
     if kind then self:SendRecord(kind, record.id, record.ts, record.by, content or "") end
-    if self.RefreshUI then self:RefreshUI() end
+    self:QueueUIRefresh()
 end
 
 function GD:RegisterBucket(key, defaultValue)
@@ -247,7 +330,7 @@ local function cleanupPresence(now)
             changed = true
         end
     end
-    if changed and GD.RefreshUI then GD:RefreshUI() end
+    if changed then GD:QueueUIRefresh() end
 end
 
 local function guildKey(name, faction)
@@ -258,10 +341,12 @@ local function ensureBucket()
     if not IsInGuild or not IsInGuild() then
         GD.guildName, GD.bucket = nil, nil
         GD.guildKey, GD.addonPresence, GD.guildSession = nil, {}, nil
+        GD.activeSync, GD.syncRequests, GD.syncOffers, GD.syncServed = nil, {}, {}, {}
+        GD:SetSyncStatus("waiting")
         GD.lastPresenceRequest, GD.presenceRequestPending = nil, nil
         GD.presenceIdentity = nil
         GD.roster = {}
-        if GD.RefreshUI then GD:RefreshUI() end
+        GD:QueueUIRefresh()
         return false
     end
     local name = GetGuildInfo and GetGuildInfo("player")
@@ -270,7 +355,11 @@ local function ensureBucket()
     local faction = UnitFactionGroup and UnitFactionGroup("player") or "Neutral"
     local key = guildKey(name, faction)
     local changedGuild = GD.guildKey ~= key
-    if changedGuild then GD.addonPresence = {} end
+    if changedGuild then
+        GD.addonPresence = {}
+        GD.activeSync, GD.syncRequests, GD.syncOffers, GD.syncServed = nil, {}, {}, {}
+        GD:SetSyncStatus("waiting")
+    end
     GD.guildKey = key
     GDB.guilds[key] = GDB.guilds[key] or {}
     GD.bucket = GDB.guilds[key]
@@ -307,7 +396,7 @@ local function ensureBucket()
             handler("GUILDDB_GUILD_READY")
         end
     end
-    if GD.RefreshUI then GD:RefreshUI() end
+    GD:QueueUIRefresh()
     return true
 end
 
@@ -366,16 +455,17 @@ end
 
 local function sendHistory(requestId, requester)
     if not GD.bucket then return end
+    local complete = true
     local responder = GD.IsSyncResponder and GD:IsSyncResponder(requester)
     for _, provider in ipairs(GD.historyProviders) do
         if requestId or not provider.responderOnly or responder then
             GD.historySyncing = true
             local ok, err = pcall(provider.handler)
             GD.historySyncing = false
-            if not ok then print("GuildDB sync error: " .. tostring(err)) end
+            if not ok then complete = false; print("GuildDB sync error: " .. tostring(err)) end
         end
     end
-    if requestId then GD:Enqueue("K|" .. requestId, true) end
+    if requestId and complete then GD:Enqueue("K|" .. requestId, true) end
 end
 
 local function after(seconds, callback)
@@ -400,11 +490,17 @@ local function newSyncId()
 end
 
 local function retrySync(request)
-    if request.done or request.rounds >= 3 then return end
+    if request.done or request.session ~= GD.guildSession or not GD.bucket then return end
+    if request.rounds >= 3 then
+        request.done = true
+        if GD.activeSync == request then GD.activeSync = nil; GD:SetSyncStatus("waiting") end
+        return
+    end
     request.rounds = request.rounds + 1
     local id = newSyncId()
     request.id, request.selected = id, nil
     GD.syncRequests[id] = request
+    if GD.activeSync == request then GD:SetSyncStatus("waiting") end
     GD:Enqueue("Q|" .. id)
     after(8, function()
         if GD.syncRequests[id] ~= request or request.done then return end
@@ -423,16 +519,18 @@ local function retrySync(request)
 end
 
 local function receiveSyncOffer(id, sender)
+    if samePlayer(resolvePresenceName(sender), GD:PresenceName()) then return end
     local offer = GD.syncOffers[id]
     if offer then GD.syncOffers[id] = nil end -- first offer wins; others stand down
     local request = GD.syncRequests[id]
     if not request or request.done or request.selected then return end
     request.selected = sender
+    if GD.activeSync == request then GD:SetSyncStatus("syncing", sender) end
     GD:Enqueue("R|" .. id .. "|" .. GD:Encode(sender))
 end
 
 local function receiveSyncRequest(id, sender)
-    if samePlayer(sender, localPlayerName()) or GD.syncOffers[id] then return end
+    if samePlayer(resolvePresenceName(sender), GD:PresenceName()) or GD.syncOffers[id] then return end
     local offer = {}
     GD.syncOffers[id] = offer
     after(0.4 + math.random() * 2.5, function()
@@ -453,6 +551,10 @@ local function receiveSyncComplete(id, sender)
     if not request or request.done or not request.selected or not samePlayer(request.selected, sender) then return end
     request.done = true
     GD.syncRequests[id] = nil
+    if GD.activeSync == request then
+        GD.activeSync = nil
+        GD:SetSyncStatus("current", sender)
+    end
 end
 
 local function recordPresence(sender, version, character)
@@ -476,7 +578,7 @@ local function recordPresence(sender, version, character)
         -- replies and jitter them so guild members do not all send at once.
         GD.nextPresence = math.min(GD.nextPresence, now + 0.2 + math.random() * 2)
     end
-    if GD.RefreshUI then GD:RefreshUI() end
+    GD:QueueUIRefresh()
 end
 
 local function receivePayload(payload, sender)
@@ -543,8 +645,11 @@ end
 
 function GD:RequestSync()
     if not self.bucket then return false, "Join a guild first." end
+    if self.activeSync and not self.activeSync.done then return true, "A guild sync is already in progress." end
     if self.RequestFeatureSettings then self:RequestFeatureSettings(true) end
-    retrySync({ rounds = 0, done = false })
+    local request = { rounds = 0, done = false, session = self.guildSession }
+    self.activeSync = request
+    retrySync(request)
     return true, "Requested an automatic sync from an online GuildDB peer."
 end
 
@@ -598,6 +703,10 @@ SlashCmdList.GuildDB = slashCommand
 local frame = CreateFrame("Frame")
 GD.eventFrame = frame
 GD.eventRegistration = {}
+do
+    local ok = pcall(frame.RegisterEvent, frame, "GROUP_ROSTER_UPDATE")
+    GD.eventRegistration.GROUP_ROSTER_UPDATE = ok and "registered" or "unavailable"
+end
 for _, event in ipairs({ "ENCOUNTER_END", "BOSS_KILL", "LOOT_OPENED", "LOOT_CLOSED", "CHAT_MSG_LOOT" }) do
     local ok = pcall(frame.RegisterEvent, frame, event)
     GD.eventRegistration[event] = ok and "registered" or "unavailable"

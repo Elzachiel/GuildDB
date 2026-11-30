@@ -3,6 +3,75 @@ local _, GD = ...
 GD:RegisterBucket("profiles", function() return {} end)
 GD.profileCache = GD.profileCache or {}
 
+local dpsClasses = { HUNTER = "Hunter", ROGUE = "Rogue", MAGE = "Mage" }
+function GD:GetRosterRole(member, profile)
+    local role = profile and type(profile.role) == "string" and profile.role:match("^%s*(.-)%s*$")
+    if role and role ~= "" then return role end
+    if type(member) == "string" then
+        local name = member
+        member = nil
+        for _, candidate in ipairs(self.roster or {}) do if candidate.name == name then member = candidate; break end end
+        if not member and name == self:PlayerName() and UnitClass then
+            local class, token = UnitClass("player")
+            member = { class = class, classFile = token }
+        end
+    end
+    if not member then return nil end
+    local token = tostring(member.classFile or ""):upper()
+    if dpsClasses[token] then return "DPS" end
+    local class = tostring(member.class or ""):lower()
+    for file, english in pairs(dpsClasses) do
+        local male = LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[file]
+        local female = LOCALIZED_CLASS_NAMES_FEMALE and LOCALIZED_CLASS_NAMES_FEMALE[file]
+        if class == english:lower()
+            or (male and class == male:lower()) or (female and class == female:lower()) then return "DPS" end
+    end
+end
+
+local groupRoleApplied = false
+function GD:ApplyPlayerGroupRole()
+    if not ((IsInGroup and IsInGroup()) or (IsInRaid and IsInRaid())) then
+        groupRoleApplied = false
+        return
+    end
+    if groupRoleApplied then return end
+    if type(UnitSetRole) ~= "function" or type(UnitGroupRolesAssigned) ~= "function" then return end
+    if InCombatLockdown and InCombatLockdown() then return end
+    local player = self:PlayerName()
+    local saved = self:GetRosterRole(player, self:GetProfile(player))
+    saved = type(saved) == "string" and saved:lower():match("^%s*(.-)%s*$") or ""
+    local role = saved == "tank" and "TANK" or saved == "healer" and "HEALER" or "DAMAGER"
+    if UnitGroupRolesAssigned("player") == role then
+        groupRoleApplied = true
+        return
+    end
+    -- Only assign our own role; the game retains authority over group restrictions.
+    local ok, assigned = pcall(UnitSetRole, "player", role)
+    groupRoleApplied = ok and (assigned == true or UnitGroupRolesAssigned("player") == role)
+    return ok and assigned
+end
+
+local groupRolePending = false
+local function scheduleGroupRole()
+    -- Observe leaving immediately, even when a join callback is still queued.
+    if not ((IsInGroup and IsInGroup()) or (IsInRaid and IsInRaid())) then
+        groupRoleApplied = false
+        return
+    end
+    -- Assign once per group. Later manual choices, including None, stay intact.
+    if groupRoleApplied then return end
+    if groupRolePending then return end
+    groupRolePending = true
+    local function apply()
+        groupRolePending = false
+        GD:ApplyPlayerGroupRole()
+    end
+    if C_Timer and C_Timer.After then C_Timer.After(0.3, apply) else apply() end
+end
+for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED", "GUILDDB_GUILD_READY" }) do
+    GD:RegisterEventHandler(event, scheduleGroupRole)
+end
+
 local classSpecs = {
     WARRIOR = { "Arms", "Fury", "Protection" },
     PALADIN = { "Holy", "Protection", "Retribution" },
@@ -383,7 +452,8 @@ GD:RegisterRecordHandler("PF", function(id, ts, author, content)
     local profile = { firstName = firstName, lastName = lastName, role = role, spec = spec, timezone = timezone, alts = alts, professions = professions, race = race, ts = ts, by = author, characterName = id }
     GD.bucket.profiles[id] = profile
     GD.profileCache[baseName(id)] = profile
-    if GD.RefreshUI then GD:RefreshUI() end
+    if sameCharacter(id, GD:PlayerName()) then scheduleGroupRole() end
+    GD:QueueUIRefresh()
 end)
 
 GD:RegisterHistoryProvider(function()
@@ -405,7 +475,7 @@ function GD:SetProfile(firstName, lastName, role, spec, timezone, alts, professi
     local previous = self:GetProfile(player)
     local profile = {
         firstName = cleanField(firstName, 60), lastName = cleanField(lastName, 60),
-        role = cleanField(role, 60), spec = cleanField(spec, 80),
+        role = cleanField(self:GetRosterRole(player, { role = role }), 60), spec = cleanField(spec, 80),
         timezone = cleanField(timezone, 60), alts = cleanField(alts, 200), professions = cleanField(professions, 250), race = cleanField(race, 60),
         -- Profession and talent scans can both update the profile in one second.
         ts = math.max(time(), (previous and previous.ts or 0) + 1), by = player,
@@ -422,6 +492,7 @@ function GD:SetProfile(firstName, lastName, role, spec, timezone, alts, professi
     self.playerProfile = profile
     self.profileCache[playerBase] = profile
     self.profileCache[nameKey(player)] = profile
+    scheduleGroupRole()
     self:SendRecord("PF", player, profile.ts, player, encodeProfile(profile))
     if not preserveView then
         self.profileTarget, self.activeTab = player, "Roster"

@@ -122,7 +122,7 @@ local function build(frame)
     end
     panel.recordClear = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     panel.recordClear:SetSize(130, 26)
-    panel.recordClear:SetPoint("TOPRIGHT", -16, -12)
+    panel.recordClear:SetPoint("TOPRIGHT", -GD.UI.padding, -GD.UI.padding)
     panel.recordClear:SetText("Record raid clear")
     panel.recordClear:SetScript("OnClick", function()
         GD.ShowInputForm("Record guild raid clear", {
@@ -132,7 +132,7 @@ local function build(frame)
     end)
     panel.postShoutout = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     panel.postShoutout:SetSize(130, 26)
-    panel.postShoutout:SetPoint("TOPRIGHT", -16, -12)
+    panel.postShoutout:SetPoint("TOPRIGHT", -GD.UI.padding, -GD.UI.padding)
     panel.postShoutout:SetText("Give a shoutout")
     panel.postShoutout:SetScript("OnClick", function()
         GD.ShowInputForm("Give a guild shoutout", {
@@ -189,11 +189,11 @@ function GD:RefreshActivity()
     for _, key in ipairs({ "detailScroll", "detailTitle", "detailMeta", "detailRule", "detailBody", "footer" }) do frame[key]:Hide() end
     panel:Show()
     local colors = self:GetAppearanceColors()
-    panel.title:SetTextColor(unpack(colors.accent))
+    panel.title:SetTextColor(unpack(colors.text))
     panel.summary:SetTextColor(unpack(colors.muted))
     panel.note:SetTextColor(unpack(colors.muted))
     panel.empty:SetTextColor(unpack(colors.text))
-    panel.achievementHeading:SetTextColor(unpack(colors.accent))
+    panel.achievementHeading:SetTextColor(unpack(colors.text))
     local isAchievements = panel.view == "Achievements"
     local isShoutouts = panel.view == "Shoutouts"
     local activeFilter = isAchievements and panel.filter or panel.activityFilter
@@ -202,7 +202,8 @@ function GD:RefreshActivity()
     panel.postShoutout:SetShown(isShoutouts and self.bucket ~= nil)
     self:StyleButton(panel.postShoutout, "primary")
     panel.clearAwards:SetShown(isAchievements and self:CanDeleteGuildAchievements())
-    self:StyleButton(panel.clearAwards)
+    self:StyleButton(panel.clearAwards, "danger")
+    self:LayoutPanelHeader(panel, { panel.recordClear, panel.postShoutout, panel.clearAwards })
     for _, button in ipairs(panel.views) do self:StyleButton(button, button.view == panel.view and "primary" or nil) end
     for _, button in ipairs(panel.filters) do
         button:SetShown(not isShoutouts and (isAchievements or button.filter ~= "R"))
@@ -227,6 +228,7 @@ function GD:RefreshActivity()
         or isAchievements and "No achievements in this category yet. Milestones and officer-recorded raid clears will appear here."
         or "No recent activity in this category. New level and profession milestones will appear here.")
     panel.empty:SetShown(#records == 0)
+    self:StyleEmptyState(panel.empty)
     local y = 28
     for index, item in ipairs(records) do
         local record = item.record
@@ -251,7 +253,7 @@ function GD:RefreshActivity()
             row.detail:SetPoint("TOPRIGHT", -14, -34)
             row.detail:SetWordWrap(false)
             row.delete = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
-            row.delete:SetSize(66, 24)
+            row.delete:SetSize(66, GD.UI.controlHeight)
             row.delete:SetPoint("TOPRIGHT", -10, -10)
             row.delete:SetText("Delete")
             row:EnableMouseWheel(true)
@@ -275,15 +277,14 @@ function GD:RefreshActivity()
         row:SetBackdropColor(colors.alternate[1] * (1 - tint) + accent[1] * tint,
             colors.alternate[2] * (1 - tint) + accent[2] * tint,
             colors.alternate[3] * (1 - tint) + accent[3] * tint, colors.alternate[4] or 1)
-        local borderStrength = 0.75
-        row:SetBackdropBorderColor(accent[1] * borderStrength, accent[2] * borderStrength, accent[3] * borderStrength, 1)
+        row:SetBackdropBorderColor(colors.border[1], colors.border[2], colors.border[3], 0.8)
         row.accent:SetColorTexture(accent[1], accent[2], accent[3], 1)
         row.accent:Show()
-        row.title:SetTextColor(unpack(accent))
+        row.title:SetTextColor(unpack(colors.text))
         row.detail:SetTextColor(unpack(colors.muted))
         local canDelete = (item.award and self:CanDeleteGuildAchievements()) or (item.shoutout and self:CanManage())
         row.delete:SetShown(canDelete == true)
-        self:StyleButton(row.delete)
+        self:StyleButton(row.delete, "danger")
         row.title:ClearAllPoints()
         row.title:SetPoint("TOPLEFT", 64, -12)
         row.title:SetPoint("TOPRIGHT", canDelete and -86 or -14, -12)
@@ -327,7 +328,7 @@ function GD:RefreshActivity()
         if item.award then self:RefreshKudosButtons(row, "A", record)
         else for _, button in ipairs(row.kudosButtons or {}) do button:Hide() end end
         row:Show()
-        y = y + height + 10
+        y = y + height + GD.UI.gap
     end
     for i = #records + 1, #panel.rows do panel.rows[i]:Hide() end
     panel.content:SetHeight(math.max(panel.scroll:GetHeight(), y))

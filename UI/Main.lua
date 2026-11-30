@@ -1,5 +1,6 @@
 -- Dark guild workspace with a compact navigation rail and single content pane. - TEST
 local _, GD = ...
+local SIDEBAR_WIDTH, CONTENT_LEFT = 184, 194
 
 function GD:CloseWindowsOnEscape()
     for index = #(UISpecialFrames or {}), 1, -1 do
@@ -52,7 +53,7 @@ local function applyAccent(frame)
     local r, g, b = GOLD[1], GOLD[2], GOLD[3]
     if frame.detailPanel and frame.detailPanel.topAccent then
         frame.detailPanel.topAccent:SetColorTexture(r, g, b, 1)
-        frame.detailTitle:SetTextColor(r, g, b)
+        frame.detailTitle:SetTextColor(0.84, 0.89, 0.94)
     end
     for _, button in pairs(frame.tabButtons or {}) do
         if button.accent then button.accent:SetColorTexture(r, g, b, 1) end
@@ -66,11 +67,12 @@ local function applyAccent(frame)
         local combatRankControl = key == "rosterRankDropdown" and InCombatLockdown and InCombatLockdown()
         if not combatRankControl and button and button.GetObjectType and button:GetObjectType() == "Button" then
             local primary = key == "pvpSeasonButton" or key == "contentActionButton" or key == "profileEditButton"
-            GD:StyleButton(button, primary and "primary" or nil)
+            local danger = key == "pvpDeleteButton" or key == "pvpWipeButton" or key == "pvpNemesisClear"
+            GD:StyleButton(button, primary and "primary" or danger and "danger" or nil)
         end
     end
     for _, row in ipairs(frame.actionRows or {}) do
-        for _, button in ipairs(row.buttons or {}) do GD:StyleButton(button, "primary") end
+        for _, button in ipairs(row.buttons or {}) do GD:StyleButton(button, button.GuildDBActionVariant) end
     end
     if GD.RefreshSettingsAppearance then GD:RefreshSettingsAppearance() end
 end
@@ -106,17 +108,75 @@ function GD:GetAppearanceColors()
     updateTheme()
     updateAccent()
     return { panel = PANEL, alternate = PANEL_ALT, window = FRAME_BG,
-        accent = GOLD, text = CREAM, muted = MUTED_GOLD }
+        accent = GOLD, text = CREAM, muted = MUTED_GOLD,
+        border = { PANEL_ALT[1] + 0.10, PANEL_ALT[2] + 0.10, PANEL_ALT[3] + 0.10 } }
 end
 local themedSurfaces = setmetatable({}, { __mode = "k" })
 local themedScrollFrames = setmetatable({}, { __mode = "k" })
 local themedCloseButtons = setmetatable({}, { __mode = "k" })
+local themedButtons = setmetatable({}, { __mode = "k" })
+local themedInputs = setmetatable({}, { __mode = "k" })
+local themedCheckboxes = setmetatable({}, { __mode = "k" })
+
+-- Keep transient layout sizes from clamping a viewport during a refresh.
+function GD:CaptureScrollPositions()
+    local saved = {}
+    for scroll in pairs(themedScrollFrames) do
+        if not scroll.GuildDBRefreshing then
+            saved[#saved + 1] = scroll
+            scroll.GuildDBRefreshing = true
+            scroll.GuildDBRefreshPosition = scroll:GetVerticalScroll()
+        end
+    end
+    return saved
+end
+
+function GD:RestoreScrollPositions(saved)
+    for _, scroll in ipairs(saved) do
+        local child = scroll:GetScrollChild()
+        local maximum = math.max(0, (child and child:GetHeight() or 0) - scroll:GetHeight())
+        local position = math.max(0, math.min(maximum, scroll.GuildDBRefreshPosition or 0))
+        scroll.GuildDBRefreshing, scroll.GuildDBRefreshPosition = nil, nil
+        if scroll:GetVerticalScroll() ~= position then scroll:SetVerticalScroll(position) end
+        if scroll.GuildDBScrollBar then scroll.GuildDBScrollBar.sync() end
+    end
+end
+
+function GD:CaptureListScroll(scroll, entries, stride, getId, inset)
+    local position = scroll:GetVerticalScroll()
+    local index = math.max(1, math.floor(math.max(0, position - (inset or 0)) / stride) + 1)
+    local ids = {}
+    for i, entry in ipairs(entries or {}) do ids[i] = getId(entry) end
+    return { ids = ids, index = index, offset = position - (inset or 0) - (index - 1) * stride, position = position, pinned = position == 0 }
+end
+
+function GD:RestoreListScroll(scroll, saved, entries, stride, getId, inset)
+    if not saved then return end
+    local indices = {}
+    for index, entry in ipairs(entries or {}) do indices[getId(entry)] = index end
+    local index
+    -- If the top entry disappears, keep its nearest surviving neighbor in view.
+    for i = saved.index, #saved.ids do if indices[saved.ids[i]] then index = indices[saved.ids[i]]; break end end
+    if not index then
+        for i = math.min(saved.index - 1, #saved.ids), 1, -1 do
+            if indices[saved.ids[i]] then index = indices[saved.ids[i]]; break end
+        end
+    end
+    local position = index and ((inset or 0) + (index - 1) * stride + saved.offset) or saved.position
+    if saved.pinned then position = 0 end
+    if scroll.GuildDBRefreshing then scroll.GuildDBRefreshPosition = position; return end
+    local child = scroll:GetScrollChild()
+    local maximum = math.max(0, (child and child:GetHeight() or 0) - scroll:GetHeight())
+    scroll:SetVerticalScroll(math.max(0, math.min(maximum, position)))
+end
+
 function GD:StyleSurface(surface, kind)
     themedSurfaces[surface] = kind or "panel"
     local colors = self:GetAppearanceColors()
     local background = kind == "window" and colors.window or colors.alternate
     surface:SetBackdropColor(background[1], background[2], background[3], background[4] or 1)
-    surface:SetBackdropBorderColor(colors.accent[1], colors.accent[2], colors.accent[3], 0.9)
+    local border = kind == "window" and colors.accent or colors.border
+    surface:SetBackdropBorderColor(border[1], border[2], border[3], kind == "window" and 0.55 or 0.8)
 end
 
 -- One compact scrollbar for every workspace, including native-template scroll frames.
@@ -129,7 +189,7 @@ function GD:StyleScrollFrame(scroll)
         scroll.GuildDBScrollBar = bar
         bar:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 4, -2)
         bar:SetPoint("BOTTOMLEFT", scroll, "BOTTOMRIGHT", 4, 2)
-        bar:SetWidth(8)
+        bar:SetWidth(6)
         bar:EnableMouse(true)
         bar:SetOrientation("VERTICAL")
         bar:SetValueStep(1)
@@ -137,7 +197,7 @@ function GD:StyleScrollFrame(scroll)
         bar.track = bar:CreateTexture(nil, "BACKGROUND")
         bar.track:SetAllPoints()
         local function sync()
-            if bar.syncing then return end
+            if bar.syncing or scroll.GuildDBRefreshing then return end
             bar.syncing = true
             local child = scroll:GetScrollChild()
             local viewport = math.max(1, scroll:GetHeight())
@@ -147,7 +207,7 @@ function GD:StyleScrollFrame(scroll)
             bar:SetMinMaxValues(0, math.max(1, maximum))
             bar:SetValue(position)
             local trackHeight = math.max(1, bar:GetHeight())
-            bar:GetThumbTexture():SetSize(8, math.min(trackHeight, math.max(24, trackHeight * viewport / math.max(viewport, height))))
+            bar:GetThumbTexture():SetSize(6, math.min(trackHeight, math.max(24, trackHeight * viewport / math.max(viewport, height))))
             bar:SetShown(maximum > 0)
             if scroll.ScrollBar then scroll.ScrollBar:Hide() end
             if position ~= scroll:GetVerticalScroll() then scroll:SetVerticalScroll(position) end
@@ -180,17 +240,34 @@ end
 
 local function applyTheme(frame)
     if not frame then return end
+    local colors = GD:GetAppearanceColors()
+    for _, rule in ipairs({ frame.listRule, frame.rosterHeaderRule, frame.detailRule, frame.pvpTableRule }) do
+        rule:SetColorTexture(colors.border[1], colors.border[2], colors.border[3], 0.8)
+    end
     if frame.background then frame.background:SetColorTexture(FRAME_BG[1], FRAME_BG[2], FRAME_BG[3], FRAME_BG[4]) end
     if frame.headerBg then frame.headerBg:SetColorTexture(HEADER_BG[1], HEADER_BG[2], HEADER_BG[3], HEADER_BG[4]) end
+    if frame.headerRule then frame.headerRule:SetColorTexture(colors.border[1], colors.border[2], colors.border[3], 0.65) end
+    if frame.sidebarRule then frame.sidebarRule:SetColorTexture(colors.border[1], colors.border[2], colors.border[3], 0.45) end
     if frame.sidebar and frame.sidebar.bg then frame.sidebar.bg:SetColorTexture(SIDEBAR_BG[1], SIDEBAR_BG[2], SIDEBAR_BG[3], SIDEBAR_BG[4]) end
     if frame.listPanel and frame.listPanel.bg then frame.listPanel.bg:SetColorTexture(PANEL[1], PANEL[2], PANEL[3], PANEL[4]) end
     if frame.detailPanel and frame.detailPanel.bg then frame.detailPanel.bg:SetColorTexture(PANEL[1], PANEL[2], PANEL[3], PANEL[4]) end
     if frame.rosterSearch then frame.rosterSearch:SetBackdropColor(PANEL_ALT[1], PANEL_ALT[2], PANEL_ALT[3], 1) end
     for surface, kind in pairs(themedSurfaces) do GD:StyleSurface(surface, kind) end
     for scroll in pairs(themedScrollFrames) do GD:StyleScrollFrame(scroll) end
+    for button, variant in pairs(themedButtons) do
+        if not (InCombatLockdown and InCombatLockdown() and button.IsProtected and button:IsProtected()) then
+            GD:StyleButton(button, variant)
+        end
+    end
+    for input, multiline in pairs(themedInputs) do GD:StyleEditBox(input, multiline) end
+    if frame.rosterSearch and frame.rosterSearch:GetText() == "Search..." then
+        frame.rosterSearch:SetTextColor(MUTED_GOLD[1], MUTED_GOLD[2], MUTED_GOLD[3])
+    end
+    for button in pairs(themedCheckboxes) do GD:StyleCheckbox(button) end
     for button in pairs(themedCloseButtons) do GD:StyleCloseButton(button) end
     if frame.recruitment and GD.RefreshRecruitmentAppearance then GD:RefreshRecruitmentAppearance() end
     if GD.RefreshRecruitPopoutAppearance then GD:RefreshRecruitPopoutAppearance() end
+    if GD.RefreshPopoutAppearance then GD:RefreshPopoutAppearance() end
     if frame.home and GD.RefreshHomeAppearance then GD:RefreshHomeAppearance() end
     if frame.guildInfo and GD.RefreshGuildInfoAppearance then GD:RefreshGuildInfoAppearance() end
     if frame.close then GD:StyleCloseButton(frame.close) end
@@ -198,6 +275,15 @@ local function applyTheme(frame)
 end
 
 local pvpColumnWidths = { 0.06, 0.25, 0.10, 0.10, 0.10, 0.39 }
+local rosterColumnWidths = { 0.27, 0.10, 0.16, 0.23, 0.11, 0.13 }
+local function layoutRosterColumn(widget, index, frame, row, y)
+    local available, offset = math.max(1, frame.listPanel:GetWidth() - 62), 0
+    for column = 1, index - 1 do offset = offset + available * rosterColumnWidths[column] end
+    widget:ClearAllPoints()
+    if row then widget:SetPoint("LEFT", row, "LEFT", 10 + offset, 0)
+    else widget:SetPoint("TOPLEFT", frame.listPanel, "TOPLEFT", 22 + offset, y) end
+    widget:SetWidth(math.max(1, available * rosterColumnWidths[index] - 6))
+end
 local pvpScoreColumnWidths = { 0.045, 0.205, 0.11, 0.09, 0.08, 0.08, 0.08, 0.31 }
 local function layoutPvPColumn(text, index, parent, width, inset, header, rivals)
     local widths = rivals and pvpColumnWidths or pvpScoreColumnWidths
@@ -443,12 +529,29 @@ local function setTextColor(font, color)
     font:SetTextColor(color[1], color[2], color[3])
 end
 
+local actionIcons = {
+    Edit = "Interface/Icons/INV_Misc_Note_01", Whisper = "Interface/Icons/INV_Letter_15",
+    Invite = "Interface/Icons/INV_Misc_GroupLooking", ["Guild invite"] = "Interface/Icons/INV_Misc_GroupLooking",
+    Delete = "Interface/Buttons/UI-GroupLoot-Pass-Up",
+}
+
+function GD:StyleEmptyState(widget)
+    local value = widget:GetText() or ""
+    if value ~= "" and value:sub(1, 2) ~= "|T" then
+        widget:SetText("|TInterface/Icons/INV_Misc_Note_01:16:16|t  " .. value)
+    end
+    widget:SetTextColor(unpack(self:GetAppearanceColors().muted))
+    widget:SetWordWrap(true)
+end
+
 function GD:StyleButton(button, variant)
     if not button then return end
+    themedButtons[button] = variant or "secondary"
+    local colors = self:GetAppearanceColors()
     local primary = variant == "primary"
     local normalColor = primary and { GOLD[1] * 0.42, GOLD[2] * 0.42, GOLD[3] * 0.42 } or { PANEL_ALT[1], PANEL_ALT[2], PANEL_ALT[3] }
     local pressedColor = primary and { GOLD[1] * 0.30, GOLD[2] * 0.30, GOLD[3] * 0.30 } or { PANEL[1], PANEL[2], PANEL[3] }
-    local borderColor = primary and GOLD or { 0.16, 0.25, 0.34 }
+    local borderColor = primary and GOLD or colors.border
 
     button:SetNormalTexture("Interface/Buttons/WHITE8X8")
     button:SetPushedTexture("Interface/Buttons/WHITE8X8")
@@ -461,7 +564,7 @@ function GD:StyleButton(button, variant)
     if normal then normal:SetAllPoints(button); normal:SetVertexColor(normalColor[1], normalColor[2], normalColor[3], 1) end
     if pushed then pushed:SetAllPoints(button); pushed:SetVertexColor(pressedColor[1], pressedColor[2], pressedColor[3], 1) end
     if highlight then highlight:SetAllPoints(button); highlight:SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 0.20) end
-    if disabled then disabled:SetAllPoints(button); disabled:SetVertexColor(0.08, 0.09, 0.11, 0.65) end
+    if disabled then disabled:SetAllPoints(button); disabled:SetVertexColor(PANEL[1], PANEL[2], PANEL[3], 0.65) end
 
     if not button.GuildDBBorder then
         local edges = {}
@@ -477,16 +580,116 @@ function GD:StyleButton(button, variant)
     else
         for _, edge in ipairs(button.GuildDBBorder) do edge:SetColorTexture(borderColor[1], borderColor[2], borderColor[3], 1) end
     end
-    -- Let the button switch fonts with its native hover state. Changing only
-    -- the FontString leaves the template's larger normal font active on leave
-    -- until the next appearance refresh.
+    -- Keep normal and hover fonts the same size so labels never jump on hover.
     button:SetNormalFontObject("GameFontNormalSmall")
-    button:SetHighlightFontObject("GameFontHighlight")
+    button:SetHighlightFontObject("GameFontHighlightSmall")
     button:SetDisabledFontObject("GameFontDisableSmall")
     local text = button:GetFontString()
     if text then
         text:SetTextColor(primary and 0.92 or CREAM[1], primary and 0.97 or CREAM[2], primary and 1 or CREAM[3])
+        if variant == "danger" then text:SetTextColor(0.90, 0.64, 0.64) end
+        if button.GuildDBTextColor then text:SetTextColor(unpack(button.GuildDBTextColor)) end
+        local caption = button:GetText() or ""
+        local icon = actionIcons[caption] or actionIcons[caption:match("^(%a+)")]
+        if icon and text:GetStringWidth() > math.max(1, button:GetWidth() - 28) then icon = nil end
+        if icon then
+            if not button.GuildDBActionIcon then
+                button.GuildDBActionIcon = button:CreateTexture(nil, "ARTWORK")
+                button.GuildDBActionIcon:SetPoint("LEFT", 7, 0)
+                button.GuildDBActionIcon:SetSize(12, 12)
+            end
+            button.GuildDBActionIcon:SetTexture(icon)
+            button.GuildDBActionIcon:Show()
+            text:ClearAllPoints()
+            text:SetPoint("CENTER", 7, 0)
+            text:SetWidth(math.max(1, button:GetWidth() - 28))
+            text:SetWordWrap(false)
+        elseif button.GuildDBActionIcon then
+            button.GuildDBActionIcon:Hide()
+            text:ClearAllPoints()
+            text:SetPoint("CENTER")
+            text:SetWidth(math.max(1, button:GetWidth() - 16))
+        end
+        if button.GuildDBDropdown then
+            if not button.GuildDBDropdownArrow then
+                local arrow = CreateFrame("Frame", nil, button)
+                arrow:SetSize(12, 10)
+                arrow:SetPoint("RIGHT", -8, 0)
+                arrow.lines = {}
+                for index = 1, 2 do
+                    local line = arrow:CreateTexture(nil, "ARTWORK")
+                    line:SetPoint("CENTER", index == 1 and -2 or 2, 0)
+                    line:SetSize(7, 1.5)
+                    line:SetRotation(index == 1 and -math.pi / 4 or math.pi / 4)
+                    arrow.lines[index] = line
+                end
+                button.GuildDBDropdownArrow = arrow
+            end
+            for _, line in ipairs(button.GuildDBDropdownArrow.lines) do line:SetColorTexture(unpack(colors.muted)) end
+            text:SetText(caption)
+            text:ClearAllPoints()
+            text:SetPoint("LEFT", 10, 0)
+            text:SetWidth(math.max(1, button:GetWidth() - 36))
+            text:SetJustifyH("LEFT")
+            text:SetWordWrap(false)
+        end
     end
+end
+
+function GD:StyleDropdown(button, variant)
+    button.GuildDBDropdown = true
+    self:StyleButton(button, variant)
+end
+
+function GD:StyleSearchBox(input, placeholder)
+    local search = input.GuildDBSearch
+    if not search then
+        search = { placeholder = placeholder or "Search..." }
+        input.GuildDBSearch = search
+        search.icon = input:CreateTexture(nil, "ARTWORK")
+        search.icon:SetTexture("Interface/Common/UI-Searchbox-Icon")
+        search.icon:SetSize(14, 14)
+        search.icon:SetPoint("LEFT", 7, 0)
+        search.hint = input:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        search.hint:SetPoint("LEFT", 28, 0)
+        search.hint:SetPoint("RIGHT", -26, 0)
+        search.hint:SetJustifyH("LEFT")
+        search.hint:SetWordWrap(false)
+        search.hint:SetText(search.placeholder)
+        search.clear = CreateFrame("Button", nil, input)
+        search.clear:SetSize(18, 18)
+        search.clear:SetPoint("RIGHT", -4, 0)
+        search.clear:SetFontString(search.clear:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"))
+        search.clear:GetFontString():SetPoint("CENTER")
+        search.clear:SetText("X")
+        search.clear:SetScript("OnClick", function()
+            input.GuildDBSearchClearing = true
+            input:SetFocus()
+            input:SetText("")
+            input.GuildDBSearchClearing = nil
+            search.update()
+        end)
+        search.clear:SetScript("OnEnter", function()
+            search.clear:GetFontString():SetTextColor(unpack(GD:GetAppearanceColors().accent))
+            GameTooltip:SetOwner(search.clear, "ANCHOR_RIGHT"); GameTooltip:SetText("Clear search"); GameTooltip:Show()
+        end)
+        search.clear:SetScript("OnLeave", function()
+            search.clear:GetFontString():SetTextColor(unpack(GD:GetAppearanceColors().muted)); GameTooltip:Hide()
+        end)
+        search.update = function()
+            local value = input:GetText() or ""
+            search.clear:SetShown(value ~= "" and value ~= search.placeholder)
+            search.hint:SetShown(value == "" and not input:HasFocus())
+        end
+        for _, event in ipairs({"OnTextChanged", "OnEditFocusGained", "OnEditFocusLost", "OnShow"}) do input:HookScript(event, search.update) end
+        input:SetTextInsets(28, 26, 0, 0)
+    end
+    if not input:HasFocus() then input:SetTextInsets(28, 26, 0, 0) end
+    local colors = self:GetAppearanceColors()
+    search.hint:SetTextColor(unpack(colors.muted))
+    search.clear:GetFontString():SetTextColor(unpack(colors.muted))
+    search.update()
+    return search.clear
 end
 
 function GD:StyleCloseButton(button)
@@ -511,7 +714,7 @@ local function styleRaidButton(button, width, variant)
         button:SetFontString(button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"))
     end
     GD:StyleButton(button, variant)
-    button:SetSize(width, 28)
+    button:SetSize(width, GD.UI.controlHeight)
     button:SetNormalFontObject("GameFontHighlightSmall")
     button:SetHighlightFontObject("GameFontHighlightSmall")
     button:SetDisabledFontObject("GameFontDisableSmall")
@@ -529,35 +732,30 @@ local function styleRaidButton(button, width, variant)
 end
 
 local function styleRaidInviteCheck(button)
-    -- Match the plain button, border, and blue check used in Settings.
-    GD:StyleButton(button)
-    button:SetSize(22, 22)
-    button.mark = button:CreateTexture(nil, "OVERLAY")
-    button.mark:SetTexture("Interface/Buttons/UI-CheckBox-Check")
-    button.mark:SetSize(17, 17)
-    button.mark:SetPoint("CENTER")
-    button.mark:SetVertexColor(0.25, 0.68, 1, 1)
+    GD:StyleCheckbox(button)
 end
 
 -- Match the compact checkbox used by Settings and the roster's Online filter.
 function GD:StyleCheckbox(button)
+    themedCheckboxes[button] = true
+    local colors = self:GetAppearanceColors()
     button:SetSize(22, 22)
     button:SetNormalTexture("Interface/Buttons/WHITE8X8")
     button:SetPushedTexture("Interface/Buttons/WHITE8X8")
     button:SetHighlightTexture("Interface/Buttons/WHITE8X8")
     button:SetDisabledTexture("Interface/Buttons/WHITE8X8")
     button:GetNormalTexture():SetAllPoints(button)
-    button:GetNormalTexture():SetVertexColor(0.075, 0.09, 0.12, 1)
+    button:GetNormalTexture():SetVertexColor(unpack(colors.alternate))
     button:GetPushedTexture():SetAllPoints(button)
-    button:GetPushedTexture():SetVertexColor(0.045, 0.06, 0.085, 1)
+    button:GetPushedTexture():SetVertexColor(unpack(colors.panel))
     button:GetHighlightTexture():SetAllPoints(button)
-    button:GetHighlightTexture():SetVertexColor(0.22, 0.52, 0.78, 0.20)
+    button:GetHighlightTexture():SetVertexColor(colors.accent[1], colors.accent[2], colors.accent[3], 0.20)
     button:GetDisabledTexture():SetAllPoints(button)
-    button:GetDisabledTexture():SetVertexColor(0.08, 0.09, 0.11, 0.65)
+    button:GetDisabledTexture():SetVertexColor(colors.panel[1], colors.panel[2], colors.panel[3], 0.65)
     button.border = button.border or {}
     for index = 1, 4 do
         button.border[index] = button.border[index] or button:CreateTexture(nil, "OVERLAY")
-        button.border[index]:SetColorTexture(0.16, 0.25, 0.34, 1)
+        button.border[index]:SetColorTexture(colors.border[1], colors.border[2], colors.border[3], 1)
     end
     button.border[1]:SetPoint("TOPLEFT"); button.border[1]:SetPoint("TOPRIGHT"); button.border[1]:SetHeight(1)
     button.border[2]:SetPoint("BOTTOMLEFT"); button.border[2]:SetPoint("BOTTOMRIGHT"); button.border[2]:SetHeight(1)
@@ -567,12 +765,22 @@ function GD:StyleCheckbox(button)
     button.mark:SetTexture("Interface/Buttons/UI-CheckBox-Check")
     button.mark:SetSize(17, 17)
     button.mark:SetPoint("CENTER")
-    button.mark:SetVertexColor(0.25, 0.68, 1, 1)
-    button:SetCheckedTexture(button.mark)
+    button.mark:SetVertexColor(colors.accent[1], colors.accent[2], colors.accent[3], 1)
+    if button:GetObjectType() == "CheckButton" then button:SetCheckedTexture(button.mark) end
 end
 
 function GD:StyleEditBox(editBox, multiline)
     if not editBox then return end
+    local colors = self:GetAppearanceColors()
+    -- Background refreshes can recolor an active editor without resetting its
+    -- font, insets or multiline state and disturbing the insertion point.
+    if themedInputs[editBox] ~= nil and editBox:HasFocus() then
+        editBox:SetBackdropColor(unpack(colors.alternate))
+        editBox:SetTextColor(unpack(colors.text))
+        editBox:SetGuildDBFocusState(true)
+        return
+    end
+    themedInputs[editBox] = multiline or false
     editBox:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8" })
     editBox:SetBackdropColor(PANEL_ALT[1], PANEL_ALT[2], PANEL_ALT[3], 1)
     editBox:SetFontObject(multiline and "GameFontHighlight" or "GameFontHighlightSmall")
@@ -585,7 +793,7 @@ function GD:StyleEditBox(editBox, multiline)
             edge = editBox:CreateTexture(nil, "OVERLAY")
             editBox.GuildDBBorder[index] = edge
         end
-        edge:SetColorTexture(0.16, 0.25, 0.34, 1)
+        edge:SetColorTexture(colors.border[1], colors.border[2], colors.border[3], 1)
     end
     local border = editBox.GuildDBBorder
     border[1]:SetPoint("TOPLEFT"); border[1]:SetPoint("TOPRIGHT"); border[1]:SetHeight(1)
@@ -593,11 +801,17 @@ function GD:StyleEditBox(editBox, multiline)
     border[3]:SetPoint("TOPLEFT"); border[3]:SetPoint("BOTTOMLEFT"); border[3]:SetWidth(1)
     border[4]:SetPoint("TOPRIGHT"); border[4]:SetPoint("BOTTOMRIGHT"); border[4]:SetWidth(1)
     function editBox:SetGuildDBFocusState(focused)
-        local color = focused and GOLD or { 0.16, 0.25, 0.34 }
+        local palette = GD:GetAppearanceColors()
+        local color = focused and palette.accent or palette.border
         for _, edge in ipairs(self.GuildDBBorder) do edge:SetColorTexture(color[1], color[2], color[3], 1) end
     end
-    editBox:HookScript("OnEditFocusGained", function(self) self:SetGuildDBFocusState(true) end)
-    editBox:HookScript("OnEditFocusLost", function(self) self:SetGuildDBFocusState(false) end)
+    if not editBox.GuildDBFocusHooks then
+        editBox.GuildDBFocusHooks = true
+        editBox:HookScript("OnEditFocusGained", function(self) self:SetGuildDBFocusState(true) end)
+        editBox:HookScript("OnEditFocusLost", function(self) self:SetGuildDBFocusState(false) end)
+    end
+    editBox:SetGuildDBFocusState(editBox:HasFocus())
+    if editBox.GuildDBSearch then self:StyleSearchBox(editBox) end
     if multiline then
         editBox:SetMultiLine(true)
         editBox:SetJustifyH("LEFT")
@@ -646,9 +860,8 @@ local function createRaidDatePicker(dialog, field, offset)
     popup:SetFrameLevel(dialog:GetFrameLevel() + 10)
     popup:SetClampedToScreen(true)
     popup:EnableMouse(true)
-    popup:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Tooltips/UI-Tooltip-Border", edgeSize = 12 })
+    popup:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
     GD:StyleSurface(popup)
-    popup:SetBackdropBorderColor(GOLD[1], GOLD[2], GOLD[3], 0.9)
     popup:SetPoint("TOPLEFT", input, "BOTTOMLEFT", 0, -4)
     popup:Hide()
     input.popup = popup
@@ -721,33 +934,53 @@ local function showInputForm(title, fields, onAccept, acceptLabel, hideClose, se
         return field.itemPreview and 76 or field.checklist and 236 or field.displayHeight and field.displayHeight + 32 or field.multiline and 116 or 56
     end
     for _, field in ipairs(fields) do contentHeight = contentHeight + fieldSpace(field) end
-    dialog:SetSize(410, 96 + contentHeight)
+    dialog:SetSize(410, 112 + contentHeight)
     dialog:SetPoint("CENTER")
     dialog:SetFrameStrata("FULLSCREEN_DIALOG")
     dialog:SetFrameLevel(100)
     dialog:EnableMouse(true)
     dialog:SetClampedToScreen(true)
-    dialog:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background", edgeFile = "Interface/Tooltips/UI-Tooltip-Border", tile = true, tileSize = 16, edgeSize = 16, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
+    dialog:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
     GD:StyleSurface(dialog, "window")
     if fields[1] and fields[1].displayHeight then
         local colors = GD:GetAppearanceColors()
         dialog:SetBackdropColor(colors.panel[1], colors.panel[2], colors.panel[3], 1)
     end
-    dialog:SetBackdropBorderColor(GOLD[1], GOLD[2], GOLD[3], 0.9)
     dialog.title = dialog:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    dialog.title:SetPoint("TOPLEFT", 18, -14)
+    dialog.title:SetPoint("TOPLEFT", 20, -14)
+    dialog.title:SetPoint("TOPRIGHT", -48, -14)
+    dialog.title:SetHeight(22)
+    dialog.title:SetJustifyH("LEFT")
+    dialog.title:SetWordWrap(false)
     dialog.title:SetText(title)
-    setTextColor(dialog.title, GOLD)
+    setTextColor(dialog.title, CREAM)
+    local colors = GD:GetAppearanceColors()
+    for _, edge in ipairs({ "headerRule", "footerRule" }) do
+        local rule = dialog:CreateTexture(nil, "ARTWORK")
+        if edge == "headerRule" then
+            rule:SetPoint("TOPLEFT", 20, -42)
+            rule:SetPoint("TOPRIGHT", -20, -42)
+        else
+            rule:SetPoint("BOTTOMLEFT", 20, 54)
+            rule:SetPoint("BOTTOMRIGHT", -20, 54)
+        end
+        rule:SetHeight(1)
+        rule:SetColorTexture(colors.border[1], colors.border[2], colors.border[3], 0.6)
+        dialog[edge] = rule
+    end
     dialog.inputs = {}
     dialog.dropdowns = {}
-    local offset = 42
+    local offset = 56
     for i, field in ipairs(fields) do
         local label = dialog:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        label:SetPoint("TOPLEFT", 18, -offset)
+        label:SetPoint("TOPLEFT", 20, -offset)
+        label:SetWidth(370)
+        label:SetJustifyH("LEFT")
+        label:SetWordWrap(false)
         label:SetText(field.label)
-        setTextColor(label, CREAM)
+        setTextColor(label, colors.muted)
         if field.emphasis then label:SetFontObject("GameFontNormal"); label:SetTextColor(1, .75, .25) end
-        local height = field.displayHeight or (field.multiline and 84 or 24)
+        local height = field.displayHeight or (field.multiline and 84 or GD.UI.controlHeight)
         local input
         if field.checklist then
             input = CreateFrame("Frame", nil, dialog)
@@ -789,7 +1022,7 @@ local function showInputForm(title, fields, onAccept, acceptLabel, hideClose, se
         elseif field.checkbox then
             input = CreateFrame("CheckButton", nil, dialog)
             GD:StyleCheckbox(input)
-            input:SetPoint("TOPLEFT", 18, -offset - 12)
+            input:SetPoint("TOPLEFT", 20, -offset - 12)
             input:SetChecked(field.value == true)
             label:ClearAllPoints()
             label:SetPoint("LEFT", input, "RIGHT", 4, 0)
@@ -828,6 +1061,7 @@ local function showInputForm(title, fields, onAccept, acceptLabel, hideClose, se
             input:SetPoint("TOPLEFT", 20, -offset - 16)
             input.selectedValue = field.value or field.options[1]
             input:SetText(input.selectedValue or "Select...")
+            GD:StyleDropdown(input)
             -- Keep dropdown menus on UIParent so they render and receive clicks
             -- above the modal and its sibling edit boxes in the older client UI.
             local popup = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
@@ -836,9 +1070,8 @@ local function showInputForm(title, fields, onAccept, acceptLabel, hideClose, se
             popup:SetFrameLevel(dialog:GetFrameLevel() + 10)
             popup:SetClampedToScreen(true)
             popup:EnableMouse(true)
-            popup:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background", edgeFile = "Interface/Tooltips/UI-Tooltip-Border", tile = true, tileSize = 16, edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+            popup:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
             GD:StyleSurface(popup)
-            popup:SetBackdropBorderColor(GOLD[1], GOLD[2], GOLD[3], 0.9)
             popup:SetPoint("TOPLEFT", input, "BOTTOMLEFT", 0, -2)
             popup:Hide()
             input.popup = popup
@@ -852,6 +1085,7 @@ local function showInputForm(title, fields, onAccept, acceptLabel, hideClose, se
             listScroll:SetScrollChild(listContent)
             GD:StyleScrollFrame(listScroll)
             local maxScroll = math.max(0, (#field.options - 8) * 24)
+            local optionButtons = {}
             for optionIndex, option in ipairs(field.options) do
                 local chosenOption = option
                 local optionButton = CreateFrame("Button", nil, listContent)
@@ -861,9 +1095,11 @@ local function showInputForm(title, fields, onAccept, acceptLabel, hideClose, se
                 optionButton:SetScript("OnMouseWheel", function(_, delta) listScroll:GetScript("OnMouseWheel")(listScroll, delta) end)
                 optionButton:SetPoint("TOPLEFT", 1, -(optionIndex - 1) * 24)
                 optionButton:SetText(chosenOption)
+                optionButtons[optionIndex] = optionButton
                 optionButton:SetScript("OnClick", function()
                     dropdownInput.selectedValue = chosenOption
                     dropdownInput:SetText(chosenOption)
+                    GD:StyleDropdown(dropdownInput)
                     dropdownPopup:Hide()
                     if field.onChange then field.onChange(chosenOption) end
                 end)
@@ -873,6 +1109,7 @@ local function showInputForm(title, fields, onAccept, acceptLabel, hideClose, se
                 for _, dropdown in ipairs(dialog.dropdowns) do dropdown.popup:Hide() end
                 local selectedIndex = 1
                 for index, value in ipairs(field.options) do if value == dropdownInput.selectedValue then selectedIndex = index; break end end
+                for index, optionButton in ipairs(optionButtons) do GD:StyleButton(optionButton, index == selectedIndex and "primary" or nil) end
                 listScroll:SetVerticalScroll(math.min(maxScroll, math.max(0, (selectedIndex - 3) * 24)))
                 dropdownPopup:SetShown(not wasShown)
             end)
@@ -882,6 +1119,13 @@ local function showInputForm(title, fields, onAccept, acceptLabel, hideClose, se
             input:SetPoint("TOPLEFT", 20, -offset - 16)
             GD:StyleEditBox(input, field.multiline)
             input:SetScript("OnEscapePressed", function(self) self:ClearFocus(); dialog:Hide() end)
+        end
+        if not field.checkbox then
+            input:ClearAllPoints()
+            input:SetPoint("TOPLEFT", 20, -offset - 18)
+            if not field.checklist and not field.multiline and not field.displayHeight then
+                input:SetHeight(GD.UI.controlHeight)
+            end
         end
         if not field.options and not field.calendar and not field.weekdays and not field.checkbox and not field.checklist then
             input:SetAutoFocus(false)
@@ -902,7 +1146,7 @@ local function showInputForm(title, fields, onAccept, acceptLabel, hideClose, se
                 if field.itemPreview and GD.CreateDKPItemPreview then
                     input:Hide()
                     input.itemPreview = GD:CreateDKPItemPreview(dialog, field.itemPreview, field.itemName, field.pricePreview)
-                    input.itemPreview:SetPoint("TOPLEFT", 20, -offset - 16)
+                    input.itemPreview:SetPoint("TOPLEFT", 20, -offset - 18)
                 end
             end
             if field.itemLink and not field.readOnly then
@@ -928,14 +1172,14 @@ local function showInputForm(title, fields, onAccept, acceptLabel, hideClose, se
     end
     local cancel = CreateFrame("Button", nil, dialog, "UIPanelButtonTemplate")
     GD:StyleButton(cancel)
-    cancel:SetSize(92, 26)
-    cancel:SetPoint("BOTTOMRIGHT", -120, 14)
+    cancel:SetSize(92, GD.UI.controlHeight)
     cancel:SetText("Cancel")
     cancel:SetScript("OnClick", function() dialog:Hide() end)
     local accept = CreateFrame("Button", nil, dialog, secureAction and "UIPanelButtonTemplate,SecureActionButtonTemplate" or "UIPanelButtonTemplate")
     GD:StyleButton(accept, "primary")
-    accept:SetSize(92, 26)
-    accept:SetPoint("LEFT", cancel, "RIGHT", 8, 0)
+    accept:SetSize(92, GD.UI.controlHeight)
+    accept:SetPoint("BOTTOMRIGHT", -20, 16)
+    cancel:SetPoint("RIGHT", accept, "LEFT", -GD.UI.controlGap, 0)
     accept:SetText(acceptLabel or "Save")
     local function valuesFromForm()
         local values = {}
@@ -1034,7 +1278,7 @@ local function openProfileEditor()
     local firstName, lastName = GD:GetPlayerNameParts()
     local playerRace = UnitRace and UnitRace("player") or ""
     local timezoneAliases = { ET = "Eastern Time (ET)", CT = "Central Time (CT)", MT = "Mountain Time (MT)", PT = "Pacific Time (PT)", UTC = "UTC" }
-    local roleValue = profile.role and profile.role ~= "" and profile.role or "Flex"
+    local roleValue = GD:GetRosterRole(player, profile) or "Flex"
     local timezoneValue = timezoneAliases[profile.timezone or ""] or (profile.timezone and profile.timezone ~= "" and profile.timezone) or "Eastern Time (ET)"
     local function saveChoice(key, value)
         local current = GD:GetProfile(player) or {}
@@ -1106,6 +1350,10 @@ local function build()
     frame.headerBg = frame.header:CreateTexture(nil, "BACKGROUND")
     frame.headerBg:SetAllPoints()
     frame.headerBg:SetColorTexture(HEADER_BG[1], HEADER_BG[2], HEADER_BG[3], HEADER_BG[4])
+    frame.headerRule = frame.header:CreateTexture(nil, "ARTWORK")
+    frame.headerRule:SetPoint("BOTTOMLEFT")
+    frame.headerRule:SetPoint("BOTTOMRIGHT")
+    frame.headerRule:SetHeight(1)
     frame.logoMark = frame.header:CreateTexture(nil, "ARTWORK")
     frame.logoMark:SetPoint("LEFT", 16, 0)
     frame.logoMark:SetSize(54, 54)
@@ -1118,14 +1366,23 @@ local function build()
     frame.logoAbbreviation:SetTextColor(0.92, 0.96, 1)
     frame.logoAbbreviation:Hide()
     frame.logoText = frame.header:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    frame.logoText:SetPoint("LEFT", frame.logoMark, "RIGHT", 10, 5)
+    frame.logoText:SetPoint("LEFT", frame.logoMark, "RIGHT", 14, 6)
+    frame.logoText:SetJustifyH("LEFT")
+    frame.logoText:SetWordWrap(false)
     frame.logoText:SetText("GuildDB")
     setTextColor(frame.logoText, CREAM)
     frame.version = frame.header:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    frame.version:SetPoint("TOPLEFT", frame.logoText, "BOTTOMLEFT", 0, -1)
+    frame.version:SetPoint("TOPLEFT", frame.logoText, "BOTTOMLEFT", 0, -5)
+    frame.version:SetJustifyH("LEFT")
     frame.version:SetText("GuildDB - v" .. tostring(GD.version))
+    setTextColor(frame.version, MUTED_GOLD)
     frame.headerStatus = frame.header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     frame.headerStatus:SetJustifyH("RIGHT")
+    frame.headerStatus:SetSpacing(3)
+    frame.headerStatus:SetWidth(300)
+    frame.headerStatus:SetHeight(34)
+    frame.headerStatus:SetWordWrap(false)
+    setTextColor(frame.headerStatus, MUTED_GOLD)
     frame.close = CreateFrame("Button", nil, frame.header)
     frame.close:SetPoint("RIGHT", -12, 0)
     GD:StyleCloseButton(frame.close)
@@ -1139,22 +1396,27 @@ local function build()
         if GD.discordInviteDialog then GD.discordInviteDialog:Hide() end
     end)
     frame.headerStatus:SetPoint("RIGHT", frame.discordButton, "LEFT", -12, 0)
+    frame.logoText:SetPoint("RIGHT", frame.headerStatus, "LEFT", -24, 6)
     frame.sidebar = CreateFrame("Frame", nil, frame)
     frame.sidebar:SetPoint("TOPLEFT", 1, -71)
     frame.sidebar:SetPoint("BOTTOMLEFT", 1, 1)
-    frame.sidebar:SetWidth(198)
+    frame.sidebar:SetWidth(SIDEBAR_WIDTH)
     frame.sidebar.bg = frame.sidebar:CreateTexture(nil, "BACKGROUND")
     frame.sidebar.bg:SetAllPoints()
     frame.sidebar.bg:SetColorTexture(SIDEBAR_BG[1], SIDEBAR_BG[2], SIDEBAR_BG[3], SIDEBAR_BG[4])
+    frame.sidebarRule = frame.sidebar:CreateTexture(nil, "ARTWORK")
+    frame.sidebarRule:SetPoint("TOPRIGHT")
+    frame.sidebarRule:SetPoint("BOTTOMRIGHT")
+    frame.sidebarRule:SetWidth(1)
     frame.tabButtons = {}
     frame.navTitle = frame.sidebar:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     frame.navTitle:SetPoint("TOPLEFT", 16, -16)
-    frame.navTitle:SetText("N A V I G A T I O N")
+    frame.navTitle:SetText("WORKSPACE")
     setTextColor(frame.navTitle, MUTED_GOLD)
 
     frame.listPanel = CreateFrame("Frame", nil, frame)
-    frame.listPanel:SetPoint("TOPLEFT", 208, -88)
-    frame.listPanel:SetPoint("BOTTOMLEFT", 208, 16)
+    frame.listPanel:SetPoint("TOPLEFT", CONTENT_LEFT, -88)
+    frame.listPanel:SetPoint("BOTTOMLEFT", CONTENT_LEFT, 16)
     frame.listPanel:SetWidth(250)
     frame.listPanel.bg = frame.listPanel:CreateTexture(nil, "BACKGROUND")
     frame.listPanel.bg:SetAllPoints()
@@ -1164,6 +1426,11 @@ local function build()
     frame.listHeader:SetPoint("TOPLEFT", 14, -14)
     frame.listHeader:SetText("GUILD POSTS")
     setTextColor(frame.listHeader, MUTED_GOLD)
+    frame.rosterTitle = frame.listPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    frame.rosterTitle:SetPoint("TOPLEFT", GD.UI.padding, -GD.UI.padding)
+    frame.rosterTitle:SetText("Guild roster")
+    frame.rosterSummary = frame.listPanel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    frame.rosterSummary:SetPoint("LEFT", frame.rosterTitle, "RIGHT", GD.UI.gap, 0)
     frame.listRule = frame.listPanel:CreateTexture(nil, "ARTWORK")
     frame.listRule:SetPoint("TOPLEFT", 12, -40)
     frame.listRule:SetPoint("TOPRIGHT", -12, -40)
@@ -1171,7 +1438,7 @@ local function build()
     frame.listRule:SetColorTexture(0.12, 0.25, 0.37, 0.9)
     frame.rosterSearch = CreateFrame("EditBox", nil, frame.listPanel, "BackdropTemplate")
     frame.rosterSearch:SetSize(136, 26)
-    frame.rosterSearch:SetPoint("TOPLEFT", 12, -10)
+    frame.rosterSearch:SetPoint("TOPLEFT", GD.UI.padding, -48)
     frame.rosterSearch:SetAutoFocus(false)
     frame.rosterSearch:SetMaxLetters(80)
     GD:StyleEditBox(frame.rosterSearch)
@@ -1186,8 +1453,9 @@ local function build()
         self:SetGuildDBFocusState(false)
     end)
     frame.rosterSearch:SetScript("OnTextChanged", function(self)
-        if self:HasFocus() then GD:RefreshUI() end
+        if self:HasFocus() or self.GuildDBSearchClearing then GD:RefreshUI() end
     end)
+    GD:StyleSearchBox(frame.rosterSearch)
     frame.rosterOnlineOnly = true
     if GD.GetSetting then frame.rosterOnlineOnly = GD:GetSetting("onlineOnly") ~= false end
     frame.rosterOnlineCheck = CreateFrame("Button", nil, frame.listPanel)
@@ -1217,6 +1485,7 @@ local function build()
     frame.rosterOnlineCheck.mark:SetPoint("CENTER")
     frame.rosterOnlineCheck.mark:SetVertexColor(0.25, 0.68, 1, 1)
     frame.rosterOnlineCheck.mark:SetShown(frame.rosterOnlineOnly)
+    GD:StyleCheckbox(frame.rosterOnlineCheck)
     frame.rosterOnlineCheck.label = frame.rosterOnlineCheck:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     frame.rosterOnlineCheck.label:SetPoint("LEFT", frame.rosterOnlineCheck, "RIGHT", 4, 0)
     frame.rosterOnlineCheck.label:SetText("Online")
@@ -1257,7 +1526,7 @@ local function build()
     frame.rosterHeaderRule:SetColorTexture(0.17, 0.21, 0.28, 0.9)
     frame.rosterEmpty = frame.listPanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     frame.rosterEmpty:SetPoint("TOPLEFT", 14, -82)
-    frame.rosterEmpty:SetText("No members match these filters.")
+    frame.rosterEmpty:SetText("No members match. Clear the search or adjust Filters.")
     frame.rosterEmpty:SetTextColor(CREAM[1], CREAM[2], CREAM[3])
     frame.rosterEmpty:Hide()
     frame.listRows = {}
@@ -1271,7 +1540,7 @@ local function build()
     enableWheel(frame.listScroll, frame.listChild)
 
     frame.detailPanel = CreateFrame("Frame", nil, frame)
-    frame.detailPanel:SetPoint("TOPLEFT", 216, -88)
+    frame.detailPanel:SetPoint("TOPLEFT", CONTENT_LEFT + 8, -88)
     frame.detailPanel:SetPoint("BOTTOMRIGHT", -14, 16)
     frame.detailPanel.bg = frame.detailPanel:CreateTexture(nil, "BACKGROUND")
     frame.detailPanel.bg:SetAllPoints()
@@ -1279,7 +1548,7 @@ local function build()
     frame.detailPanel.topAccent = frame.detailPanel:CreateTexture(nil, "ARTWORK")
     frame.detailPanel.topAccent:SetPoint("TOPLEFT", 1, -1)
     frame.detailPanel.topAccent:SetPoint("TOPRIGHT", -1, -1)
-    frame.detailPanel.topAccent:SetHeight(3)
+    frame.detailPanel.topAccent:SetHeight(2)
     frame.detailPanel.topAccent:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
     frame.detailTitle = frame.detailPanel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     frame.detailTitle:SetPoint("TOPLEFT", 18, -14)
@@ -1622,7 +1891,7 @@ local function build()
     frame.actionLayer:SetFrameLevel(frame:GetFrameLevel() + 30)
     frame.profileEditButton = CreateFrame("Button", nil, frame.actionLayer, "UIPanelButtonTemplate")
     GD:StyleButton(frame.profileEditButton, "primary")
-    frame.profileEditButton:SetSize(242, 28)
+    frame.profileEditButton:SetSize(242, GD.UI.controlHeight)
     frame.profileEditButton:SetPoint("BOTTOMLEFT", frame.detailPanel, "BOTTOMLEFT", 14, 12)
     frame.profileEditButton:SetFrameStrata("DIALOG")
     frame.profileEditButton:SetFrameLevel(frame.actionLayer:GetFrameLevel() + 1)
@@ -1638,7 +1907,7 @@ local function build()
     end)
     frame.rosterInviteButton = CreateFrame("Button", nil, frame.actionLayer, "UIPanelButtonTemplate")
     GD:StyleButton(frame.rosterInviteButton)
-    frame.rosterInviteButton:SetSize(242, 28)
+    frame.rosterInviteButton:SetSize(242, GD.UI.controlHeight)
     frame.rosterInviteButton:SetPoint("BOTTOMLEFT", frame.profileEditButton, "TOPLEFT", 0, 8)
     frame.rosterInviteButton:SetFrameLevel(frame.actionLayer:GetFrameLevel() + 1)
     frame.rosterInviteButton:RegisterForClicks("LeftButtonUp")
@@ -1668,7 +1937,7 @@ local function build()
     local dropdown = CreateFrame("Button", nil, rankLayer, "UIPanelButtonTemplate,SecureActionButtonTemplate")
     frame.rosterRankDropdown = dropdown
     GD:StyleButton(dropdown)
-    dropdown:SetSize(242, 28)
+    dropdown:SetSize(242, GD.UI.controlHeight)
     dropdown:RegisterForClicks("LeftButtonUp")
     dropdown:SetAttribute("useOnKeyDown", false)
     dropdown:SetPoint("BOTTOMRIGHT", rankLayer, "BOTTOMRIGHT", -28, 100)
@@ -1681,7 +1950,7 @@ local function build()
     popup:SetFrameLevel(frame.actionLayer:GetFrameLevel() + 5)
     popup:SetClampedToScreen(true)
     popup:EnableMouse(true)
-    popup:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Tooltips/UI-Tooltip-Border", edgeSize = 12 })
+    popup:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
     GD:StyleSurface(popup)
     popup:Hide()
     popup.rows = {}
@@ -1767,9 +2036,27 @@ local function build()
 end
 GD.BuildUI = build
 
+local navigationIcons = {
+    Home = "INV_Misc_Note_01", Roster = "INV_Misc_GroupLooking", Events = "INV_Misc_PocketWatch_01",
+    PvP = "Achievement_PVP_A_01", Settings = "INV_Gizmo_02", Recruitment = "Spell_Holy_WordFortitude",
+    Analytics = "INV_Misc_Spyglass_03", ["Guild Info"] = "INV_Misc_Book_09",
+    ["Guild Achievements"] = "INV_Jewelry_Talisman_07", DKP = "INV_Misc_Coin_02",
+    Polls = "INV_Misc_Note_05", Requests = "INV_Misc_Bag_10", Announcements = "INV_Misc_Note_01",
+}
+local function styleNavigation(button, selected, hovered)
+    if selected then
+        button.bg:SetColorTexture(SIDEBAR_BG[1] * 0.85 + GOLD[1] * 0.15,
+            SIDEBAR_BG[2] * 0.85 + GOLD[2] * 0.15, SIDEBAR_BG[3] * 0.85 + GOLD[3] * 0.15, 1)
+    else
+        button.bg:SetColorTexture(PANEL_ALT[1], PANEL_ALT[2], PANEL_ALT[3], hovered and 0.65 or 0)
+    end
+    button.icon:SetVertexColor(1, 1, 1, 1)
+    setTextColor(button.label, (selected or hovered) and CREAM or MUTED_GOLD)
+end
+
 local function makeTabButton(parent, tab, index)
     local button = CreateFrame("Button", nil, parent)
-    button:SetSize(178, 38)
+    button:SetSize(SIDEBAR_WIDTH - 20, 36)
     button:SetPoint("TOPLEFT", 9, -48 - (index - 1) * 40)
     button.bg = button:CreateTexture(nil, "BACKGROUND")
     button.bg:SetAllPoints()
@@ -1780,20 +2067,31 @@ local function makeTabButton(parent, tab, index)
     button.accent:SetWidth(3)
     button.accent:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
     button.accent:Hide()
+    button.icon = button:CreateTexture(nil, "ARTWORK")
+    button.icon:SetPoint("LEFT", 14, 0)
+    button.icon:SetSize(18, 18)
+    if button.icon:SetTexture("Interface/Icons/" .. (navigationIcons[tab] or "INV_Misc_Book_09")) == false then
+        button.icon:SetTexture("Interface/Icons/INV_Misc_QuestionMark")
+    end
+    button.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    button.icon:SetDesaturated(false)
     button.label = button:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    button.label:SetPoint("LEFT", 14, 0)
-    button.label:SetWidth(155)
+    button.label:SetPoint("LEFT", 40, 0)
+    button.label:SetWidth(SIDEBAR_WIDTH - 72)
+    button.label:SetWordWrap(false)
     button.label:SetJustifyH("LEFT")
-    button.label:SetText(tab == "Events" and "Raid Info" or tab)
+    button.label:SetText(tab == "Events" and "Raid Info" or tab == "Guild Achievements" and "Achievements" or tab)
     button.unread = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     button.unread:SetPoint("RIGHT", -10, 0)
     button.unread:SetText("NEW")
     button.unread:SetTextColor(1, 0.82, 0.25)
     button.unread:Hide()
     button:SetScript("OnEnter", function(self)
-        if GD.activeTab ~= tab then self.bg:SetColorTexture(PANEL_ALT[1], PANEL_ALT[2], PANEL_ALT[3], 1) end
+        styleNavigation(self, GD.activeTab == tab, true)
     end)
-    button:SetScript("OnLeave", function() GD:RefreshUI() end)
+    button:SetScript("OnLeave", function(self)
+        styleNavigation(self, GD.activeTab == tab, false)
+    end)
     button:SetScript("OnClick", function()
         if tab == "Profiles" then GD.profileTarget = nil end
         if tab == "Roster" then
@@ -1808,18 +2106,88 @@ local function makeTabButton(parent, tab, index)
     return button
 end
 
+function GD:UpdateRosterRoleBadge(row, role)
+    if row.roleBadge then
+        if row.roleBadge:IsShown() then row.roleBadge:Hide() end
+        row.columns[5]:SetTextColor(unpack(role and role ~= "" and CREAM or MUTED_GOLD))
+    end
+end
+
+function GD:ShowRosterIdentity(frame, member, profile, name)
+    if not frame.rosterIdentity then
+        local identity = CreateFrame("Frame", nil, frame.detailPanel)
+        identity:SetPoint("TOPLEFT", 14, -14)
+        identity:SetPoint("TOPRIGHT", -14, -14)
+        identity:SetHeight(108)
+        identity.icon = identity:CreateTexture(nil, "ARTWORK")
+        identity.icon:SetPoint("TOPLEFT")
+        identity.icon:SetSize(36, 36)
+        identity.badge = CreateFrame("Frame", nil, identity, "BackdropTemplate")
+        identity.badge:SetBackdrop({bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1})
+        identity.badge:SetPoint("TOPLEFT", 0, -76)
+        identity.badge:SetSize(92, 22)
+        identity.role = identity.badge:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        identity.role:SetPoint("CENTER")
+        identity.role:SetWidth(80)
+        identity.role:SetWordWrap(false)
+        identity.statusBadge = CreateFrame("Frame", nil, identity, "BackdropTemplate")
+        identity.statusBadge:SetBackdrop({bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1})
+        identity.statusBadge:SetPoint("LEFT", identity.badge, "RIGHT", 8, 0)
+        identity.statusBadge:SetSize(80, 22)
+        identity.status = identity.statusBadge:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        identity.status:SetPoint("CENTER")
+        frame.rosterIdentity = identity
+    end
+    local identity, colors = frame.rosterIdentity, self:GetAppearanceColors()
+    identity:Show()
+    local coords = member and CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[member.classFile or ""]
+    identity.icon:SetTexture(coords and "Interface/GLUES/CHARACTERCREATE/UI-CHARACTERCREATE-CLASSES" or "Interface/Icons/INV_Misc_QuestionMark")
+    if coords then identity.icon:SetTexCoord(unpack(coords)) else identity.icon:SetTexCoord(0, 1, 0, 1) end
+    identity.icon:SetShown(name ~= nil)
+    local role = self:GetRosterRole(member or name, profile)
+    identity.role:SetText(self:Display(role or "Role not set"))
+    local tint = colors.accent
+    identity.badge:SetBackdropColor(tint[1], tint[2], tint[3], 0.07)
+    identity.badge:SetBackdropBorderColor(colors.border[1], colors.border[2], colors.border[3], 0.8)
+    identity.role:SetTextColor(unpack(colors.text))
+    identity.status:SetText(member and (member.online and "Online" or "Offline") or "Unavailable")
+    identity.status:SetTextColor(unpack(member and member.online and {0.30, 0.85, 0.55} or colors.muted))
+    local statusColor = member and member.online and {0.30, 0.85, 0.55} or colors.muted
+    identity.statusBadge:SetBackdropColor(statusColor[1], statusColor[2], statusColor[3], 0.07)
+    identity.statusBadge:SetBackdropBorderColor(colors.border[1], colors.border[2], colors.border[3], 0.8)
+    frame.detailTitle:ClearAllPoints()
+    frame.detailTitle:SetPoint("TOPLEFT", 62, -14)
+    frame.detailTitle:SetWidth(math.max(1, frame.detailPanel:GetWidth() - 76))
+    frame.detailTitle:SetWordWrap(true)
+    frame.detailTitle:SetNonSpaceWrap(true)
+    frame.detailMeta:ClearAllPoints()
+    frame.detailMeta:SetPoint("TOPLEFT", frame.detailTitle, "BOTTOMLEFT", 0, -6)
+    frame.detailMeta:SetWidth(math.max(1, frame.detailPanel:GetWidth() - 76))
+    frame.detailMeta:SetHeight(28)
+    frame.detailMeta:SetWordWrap(true)
+    frame.detailRule:ClearAllPoints()
+    frame.detailRule:SetPoint("TOPLEFT", 14, -126)
+    frame.detailRule:SetPoint("TOPRIGHT", -14, -126)
+    frame.detailScroll:SetPoint("TOPLEFT", 10, -136)
+end
+
 function GD:LayoutRosterProfessions(frame)
     local panel = frame.rosterProfessionPanel
+    -- Reading dimensions can dispatch OnSizeChanged during first-time setup.
+    if not panel or not panel.contentHeight or not frame.rosterProfileFooter or panel.layoutInProgress then return end
+    panel.layoutInProgress = true
     local width = math.max(80, frame.detailBody:GetWidth())
     panel:SetWidth(width)
     for _, row in ipairs(panel.rows) do
         row:SetWidth(width)
-        row.name:SetWidth(math.max(20, width - 78))
-        row.track:SetSize(width, 7)
-        row.bar:SetSize(math.max(1, width * math.min(300, math.max(0, row.rank)) / 300), 7)
+        row.name:SetWidth(math.max(20, width - 104))
+        row.track:SetSize(math.max(1, width - 28), 6)
+        row.bar:SetSize(math.max(1, (width - 28) * math.min(300, math.max(0, row.rank)) / 300), 6)
     end
     frame.rosterProfileFooter:SetWidth(width)
-    frame.detailChild:SetHeight(math.max(400, frame.detailBody:GetStringHeight() + panel.contentHeight + frame.rosterProfileFooter:GetStringHeight() + 60))
+    -- Size the profile to its contents instead of forcing an unnecessary scrollbar.
+    frame.detailChild:SetHeight(math.max(1, frame.detailBody:GetStringHeight() + panel.contentHeight + frame.rosterProfileFooter:GetStringHeight() + 42))
+    panel.layoutInProgress = nil
 end
 
 function GD:ShowRosterProfessions(frame, value, footer)
@@ -1830,38 +2198,61 @@ function GD:ShowRosterProfessions(frame, value, footer)
         panel.rows = {}
         panel.empty = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         panel.empty:SetPoint("TOPLEFT")
-        panel.empty:SetText("Not set")
+        panel.empty:SetText("No professions shared yet.")
         frame.rosterProfessionPanel = panel
         frame.rosterProfileFooter = frame.detailChild:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         frame.rosterProfileFooter:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 0, -18)
         frame.rosterProfileFooter:SetJustifyH("LEFT")
         frame.rosterProfileFooter:SetWordWrap(true)
-        frame.rosterProfileFooter:SetSpacing(5)
+        frame.rosterProfileFooter:SetSpacing(3)
+        panel.footerRule = panel:CreateTexture(nil, "ARTWORK")
+        panel.footerRule:SetPoint("TOPLEFT", panel, "BOTTOMLEFT", 0, -8)
+        panel.footerRule:SetPoint("TOPRIGHT", panel, "BOTTOMRIGHT", 0, -8)
+        panel.footerRule:SetHeight(1)
     end
     local professions = self:GetProfileProfessionList(value)
     panel.empty:SetShown(#professions == 0)
-    panel.empty:SetTextColor(CREAM[1], CREAM[2], CREAM[3])
+    panel.empty:SetWidth(math.max(80, frame.detailBody:GetWidth()))
+    self:StyleEmptyState(panel.empty)
     for index, profession in ipairs(professions) do
         local row = panel.rows[index]
         if not row then
             row = CreateFrame("Frame", nil, panel)
             row:SetPoint("TOPLEFT", 0, -(index - 1) * 44)
             row:SetHeight(36)
+            row.icon = row:CreateTexture(nil, "ARTWORK")
+            row.icon:SetPoint("TOPLEFT", 0, -1)
+            row.icon:SetSize(22, 22)
             row.name = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-            row.name:SetPoint("TOPLEFT")
+            row.name:SetPoint("TOPLEFT", 28, 0)
             row.name:SetJustifyH("LEFT")
             row.name:SetWordWrap(false)
             row.count = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
             row.count:SetPoint("TOPRIGHT")
             row.track = row:CreateTexture(nil, "BACKGROUND")
-            row.track:SetPoint("TOPLEFT", 0, -22)
+            row.track:SetPoint("TOPLEFT", 28, -22)
             row.bar = row:CreateTexture(nil, "ARTWORK")
             row.bar:SetPoint("LEFT", row.track, "LEFT")
+            row.hover = row:CreateTexture(nil, "BACKGROUND")
+            row.hover:SetAllPoints()
+            row.hover:Hide()
+            row:EnableMouse(true)
+            row:SetScript("OnEnter", function(widget)
+                widget.hover:Show()
+                GameTooltip:SetOwner(widget, "ANCHOR_RIGHT")
+                GameTooltip:SetText(widget.name:GetText() .. " - " .. widget.rank .. " / 300")
+                GameTooltip:Show()
+            end)
+            row:SetScript("OnLeave", function(widget) widget.hover:Hide(); GameTooltip:Hide() end)
+            row:EnableMouseWheel(true)
+            row:SetScript("OnMouseWheel", function(_, delta) frame.detailScroll:GetScript("OnMouseWheel")(frame.detailScroll, delta) end)
             panel.rows[index] = row
         end
         local color = profession.color
         local r, g, b = tonumber(color:sub(1, 2), 16) / 255, tonumber(color:sub(3, 4), 16) / 255, tonumber(color:sub(5, 6), 16) / 255
         row.rank = profession.rank
+        row.icon:SetTexture(self.GetProfessionIcon and self:GetProfessionIcon(profession.name) or "Interface/Icons/INV_Misc_QuestionMark")
+        row.hover:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.08)
         row.name:SetText(profession.name)
         row.name:SetTextColor(r, g, b)
         row.count:SetText(profession.rank .. " / 300")
@@ -1871,16 +2262,136 @@ function GD:ShowRosterProfessions(frame, value, footer)
         row:Show()
     end
     for index = #professions + 1, #panel.rows do panel.rows[index]:Hide() end
-    panel.contentHeight = math.max(20, #professions * 44 - 8)
+    panel.contentHeight = #professions == 0 and math.max(20, panel.empty:GetStringHeight()) or math.max(20, #professions * 44 - 8)
     panel:SetHeight(panel.contentHeight)
     frame.rosterProfileFooter:SetText(footer)
     frame.rosterProfileFooter:SetTextColor(CREAM[1], CREAM[2], CREAM[3])
+    local colors = self:GetAppearanceColors()
+    panel.footerRule:SetColorTexture(colors.border[1], colors.border[2], colors.border[3], 0.6)
     panel:Show()
     frame.rosterProfileFooter:Show()
     self:LayoutRosterProfessions(frame)
 end
 
-function GD:RefreshUI()
+local function rosterViewRows(frame)
+    local rows = {}
+    local query = frame.rosterSearch and frame.rosterSearch:GetText() or ""
+    query = query == "Search..." and "" or query:lower()
+    for _, member in ipairs(GD.roster or {}) do
+        local profile = GD:GetProfile(member.name) or {}
+        local haystack = table.concat({ member.name or "", member.rank or "", member.class or "", member.zone or "", GD:GetRosterRole(member, profile) or "", profile.professions or "" }, " "):lower()
+        if (not frame.rosterOnlineOnly or member.online) and (query == "" or haystack:find(query, 1, true))
+            and (not GD.RosterMemberMatchesFilters or GD:RosterMemberMatchesFilters(member, profile, GD.rosterFilters)) then rows[#rows + 1] = member end
+    end
+    local field, ascending = GD.rosterSortField or "name", GD.rosterSortAscending ~= false
+    local function value(member)
+        if field == "name" then return (member.name or ""):lower() end
+        if field == "guild" then return (GD.guildName or ""):lower() end
+        if field == "level" then return tonumber(member.level) or -1 end
+        if field == "rank" then return tonumber(member.rankIndex) or 999 end
+        if field == "zone" then return (member.zone or ""):lower() end
+        if field == "role" then return (GD:GetRosterRole(member, GD:GetProfile(member.name)) or ""):lower() end
+        return (GD:GetAddonVersion(member.name) or ""):lower()
+    end
+    table.sort(rows, function(a, b)
+        local av, bv = value(a), value(b)
+        if av == bv then return (a.name or ""):lower() < (b.name or ""):lower() end
+        return ascending and av < bv or (not ascending and av > bv)
+    end)
+    return rows
+end
+
+local function rosterContext(frame)
+    local filters = GD.rosterFilters or {}
+    local values = { GD.guildKey or "", GD.selectedRosterName or "", GD.rosterSortField or "name",
+        tostring(GD.rosterSortAscending), frame.rosterSearch:GetText(), tostring(frame.rosterOnlineOnly),
+        tostring(frame.rosterFiltersExpanded), tostring(frame:GetWidth()), tostring(frame:GetHeight()),
+        tostring(GD.GetSetting and GD:GetSetting("uiTheme")), tostring(GD.GetSetting and GD:GetSetting("accentColor")),
+        tostring(GD:CanManage()), tostring(InCombatLockdown and InCombatLockdown()),
+        filters.class or "", filters.role or "", tostring(filters.minimum or ""), tostring(filters.maximum or ""), filters.profession or "" }
+    return table.concat(values, "\031")
+end
+
+local function rosterDetailSignature()
+    local name = GD.selectedRosterName
+    local profile = GD:GetProfile(name) or {}
+    local values = { name or "", GD:GetAddonVersion(name) or "", tostring(GD.GetLiveAddonVersion and GD:GetLiveAddonVersion(name)),
+        profile.race or "", GD:GetRosterRole(name, profile) or "", profile.professions or "", profile.spec or "", profile.timezone or "", profile.alts or "" }
+    for _, member in ipairs(GD.roster or {}) do
+        if member.name == name then
+            for _, field in ipairs({ "level", "class", "rank", "rankIndex", "online", "zone" }) do values[#values + 1] = tostring(member[field]) end
+            break
+        end
+    end
+    return table.concat(values, "\031")
+end
+
+local function setChangedText(widget, value)
+    if widget:GetText() ~= value then widget:SetText(value) end
+end
+
+function GD:StyleRosterRow(row, index, selected, version)
+    local colors = self:GetAppearanceColors()
+    local base = index % 2 == 1 and colors.alternate or colors.panel
+    local tint = selected and 0.12 or 0
+    row.bg:SetColorTexture(base[1] * (1 - tint) + colors.accent[1] * tint,
+        base[2] * (1 - tint) + colors.accent[2] * tint,
+        base[3] * (1 - tint) + colors.accent[3] * tint, 1)
+    row:GetHighlightTexture():SetVertexColor(colors.accent[1], colors.accent[2], colors.accent[3], 0.06)
+    for column = 2, 6 do
+        local muted = column == 4 or (column == 6 and not version)
+        row.columns[column]:SetTextColor(unpack(muted and colors.muted or colors.text))
+    end
+end
+
+function GD:RefreshSyncIndicator()
+    local frame = self.frame
+    if not frame or not frame.guildHeaderText then return end
+    local label = self:GetSyncStatus()
+    setChangedText(frame.headerStatus, frame.guildHeaderText .. "\n" .. label)
+end
+
+function GD:RefreshVisibleRosterRows()
+    local frame = self.frame
+    if not frame or self.activeTab ~= "Roster" or frame.activeTab ~= "Roster"
+        or frame.rosterRenderContext ~= rosterContext(frame) or frame.rosterDetailSignature ~= rosterDetailSignature() then return false end
+    local rows, previous = rosterViewRows(frame), frame.rosterDisplay or {}
+    if #rows ~= #previous then return false end
+    for index, member in ipairs(rows) do
+        if member.name ~= previous[index].name or not frame.listRows[index] then return false end
+    end
+    for index, member in ipairs(rows) do
+        local row, profile = frame.listRows[index], self:GetProfile(member.name) or {}
+        local values = { self:Display(member.name), tostring(member.level or "-"), self:Display(member.rank or "Member"),
+            self:Display(member.zone or "-"), self:Display(self:GetRosterRole(member, profile) or "-"), self:GetAddonVersion(member.name) or "X" }
+        for column, value in ipairs(values) do setChangedText(row.columns[column], value) end
+        self:UpdateRosterRoleBadge(row, self:GetRosterRole(member, profile))
+        self:StyleRosterRow(row, index, member.name == self.selectedRosterName, self:GetAddonVersion(member.name))
+        if member.classFile ~= previous[index].classFile then
+            local color = RAID_CLASS_COLORS and RAID_CLASS_COLORS[member.classFile]
+            row.columns[1]:SetTextColor(color and color.r or GOLD[1], color and color.g or GOLD[2], color and color.b or GOLD[3])
+        end
+    end
+    frame.rosterDisplay = rows
+    setChangedText(frame.rosterSummary, #rows .. " shown / " .. #(self.roster or {}) .. " members")
+    local online, users = 0, 0
+    for _, member in ipairs(self.roster or {}) do
+        if member.online then online = online + 1 end
+        if self:GetAddonVersion(member.name) then users = users + 1 end
+    end
+    frame.guildHeaderText = (self.guildName and "|cff55cf9bGUILD CONNECTED|r    " or "|cffff6666NO GUILD|r    ") .. online .. " online    " .. users .. " known addon users"
+    self:RefreshSyncIndicator()
+    for tab, button in pairs(frame.tabButtons or {}) do
+        local unread = self.GetTabUnreadCount and self:GetTabUnreadCount(tab) > 0 or false
+        if button.unread:IsShown() ~= unread then
+            button.unread:SetShown(unread)
+            button.label:SetWidth(unread and SIDEBAR_WIDTH - 108 or SIDEBAR_WIDTH - 72)
+        end
+    end
+    return true
+end
+
+local function refreshUI(self)
     if not self.frame then return end
     -- Ordinary views remain interactive in combat. Only the separate protected
     -- rank layer must wait for PLAYER_REGEN_ENABLED.
@@ -1889,6 +2400,7 @@ function GD:RefreshUI()
     updateAccent()
     local frame = self.frame
     if frame.rosterProfessionPanel then frame.rosterProfessionPanel:Hide(); frame.rosterProfileFooter:Hide() end
+    if frame.rosterIdentity then frame.rosterIdentity:Hide() end
     applyTheme(frame)
     applyAccent(frame)
     if self.RefreshDiscordInviteButton then self:RefreshDiscordInviteButton() end
@@ -1901,11 +2413,11 @@ function GD:RefreshUI()
         active, self.activeTab = "Roster", "Roster"
     end
     if active ~= "Roster" then self:HideRosterActions() end
-    frame.activeTab = active
     if active ~= "Settings" and self.GetSetting and not self:GetSetting("feature:" .. active) then
         active = "Settings"
         self.activeTab = active
     end
+    frame.activeTab = active
     -- These full-window overlays belong to roster controls. Keeping them above
     -- other pages can obstruct native EditBox hit testing on Forever clients.
     if frame.actionLayer then frame.actionLayer:SetShown(active == "Roster") end
@@ -1917,49 +2429,19 @@ function GD:RefreshUI()
     local text = renderer() or ""
     local rosterDisplay = {}
     if active == "Roster" then
-        local query = frame.rosterSearch and frame.rosterSearch:GetText() or ""
-        if query == "Search..." then query = "" end
-        query = query:lower()
-        for _, member in ipairs(self.roster or {}) do
-            local profile = self:GetProfile(member.name)
-            profile = profile or {}
-            local haystack = table.concat({ member.name or "", member.rank or "", member.class or "", member.zone or "", profile.role or "", profile.professions or "" }, " "):lower()
-            if (not frame.rosterOnlineOnly or member.online) and (query == "" or haystack:find(query, 1, true))
-                and (not self.RosterMemberMatchesFilters or self:RosterMemberMatchesFilters(member, profile, self.rosterFilters)) then
-                rosterDisplay[#rosterDisplay + 1] = member
-            end
-        end
-        local sortField = self.rosterSortField or "name"
-        local ascending = self.rosterSortAscending ~= false
-        local function profileFor(member)
-            return self:GetProfile(member.name)
-        end
-        table.sort(rosterDisplay, function(a, b)
-            local av, bv
-            if sortField == "name" then
-                av, bv = (a.name or ""):lower(), (b.name or ""):lower()
-            elseif sortField == "guild" then
-                av, bv = (self.guildName or ""):lower(), (self.guildName or ""):lower()
-            elseif sortField == "level" then
-                av, bv = tonumber(a.level) or -1, tonumber(b.level) or -1
-            elseif sortField == "rank" then
-                av, bv = tonumber(a.rankIndex) or 999, tonumber(b.rankIndex) or 999
-            elseif sortField == "zone" then
-                av, bv = (a.zone or ""):lower(), (b.zone or ""):lower()
-            elseif sortField == "role" then
-                local ap, bp = profileFor(a), profileFor(b)
-                av, bv = (ap and ap.role or ""):lower(), (bp and bp.role or ""):lower()
-            else
-                av, bv = (self:GetAddonVersion(a.name) or ""):lower(), (self:GetAddonVersion(b.name) or ""):lower()
-            end
-            if av == bv then return (a.name or ""):lower() < (b.name or ""):lower() end
-            return ascending and av < bv or (not ascending and av > bv)
-        end)
+        rosterDisplay = rosterViewRows(frame)
         frame.rosterDisplay = rosterDisplay
         if self.selectedRosterName then
             local found = false
-            for _, member in ipairs(rosterDisplay) do if member.name == self.selectedRosterName then found = true; break end end
-            if not found then self.selectedRosterName = nil; self.selectedSection = nil end
+            for index, member in ipairs(rosterDisplay) do
+                if member.name == self.selectedRosterName then found = true; self.selectedSection = index; break end
+            end
+            if not found then
+                -- Going offline may remove the row from a filtered list, but
+                -- must not switch the profile being reviewed to another person.
+                for _, member in ipairs(self.roster or {}) do if member.name == self.selectedRosterName then found = true; break end end
+                if not found then self.selectedRosterName = nil; self.selectedSection = nil end
+            end
         end
         text = ""
         for _, member in ipairs(rosterDisplay) do text = text .. member.name .. "\n" end
@@ -1988,51 +2470,58 @@ function GD:RefreshUI()
         if self:GetAddonVersion(member.name) then usingAddon = usingAddon + 1 end
     end
     local addonSummary = "    " .. usingAddon .. " known addon users"
-    frame.headerStatus:SetText((self.guildName and "|cff55cf9bGUILD CONNECTED|r    " or "|cffff6666NO GUILD|r    ") .. online .. " online" .. addonSummary)
+    frame.guildHeaderText = (self.guildName and "|cff55cf9bGUILD CONNECTED|r    " or "|cffff6666NO GUILD|r    ") .. online .. " online" .. addonSummary
+    self:RefreshSyncIndicator()
     self:RefreshGuildEmblem()
-    frame.logoText:SetText("GuildDB")
+    frame.logoText:SetText(self:Display(self.guildName or "GuildDB"))
     frame.logoAbbreviation:SetText(guildAbbreviation(self.guildName or "Guild"))
     frame.listHeader:SetText(active:upper())
     if active == "Roster" then
         frame.listPanel:Show()
         frame.listPanel:ClearAllPoints()
-        frame.listPanel:SetPoint("TOPLEFT", 208, -88)
-        frame.listPanel:SetPoint("BOTTOMLEFT", 208, 16)
-        frame.listPanel:SetWidth(math.max(420, frame:GetWidth() - 208 - 14 - 270 - 12))
+        frame.listPanel:SetPoint("TOPLEFT", CONTENT_LEFT, -88)
+        frame.listPanel:SetPoint("BOTTOMLEFT", CONTENT_LEFT, 16)
+        frame.listPanel:SetWidth(math.max(420, frame:GetWidth() - CONTENT_LEFT - 14 - 270 - 12))
         frame.listHeader:Hide()
         frame.listRule:Hide()
+        frame.rosterTitle:Show()
+        frame.rosterTitle:SetTextColor(CREAM[1], CREAM[2], CREAM[3])
+        frame.rosterSummary:Show()
+        frame.rosterSummary:SetText(#rosterDisplay .. " shown / " .. #(self.roster or {}) .. " members")
+        frame.rosterSummary:SetTextColor(MUTED_GOLD[1], MUTED_GOLD[2], MUTED_GOLD[3])
+        frame.rosterSearch:SetWidth(math.max(100, frame.listPanel:GetWidth() - 244))
         frame.rosterSearch:Show()
         frame.rosterOnlineCheck:Show()
         frame.rosterHeaderRule:Show()
         if self.RefreshRosterFilters then self:RefreshRosterFilters(true, #rosterDisplay) end
         local filtersExpanded = self.RefreshRosterFilters and frame.rosterFiltersExpanded
-        for _, header in ipairs(frame.rosterHeaders) do
-            if self.RefreshRosterFilters then
-                header:ClearAllPoints()
-                local offsets = {name = 10, level = 145, rank = 215, zone = 300, role = 425, hq = 490}
-                header:SetPoint("TOPLEFT", offsets[header.sortKey], filtersExpanded and -120 or -44)
-            end
+        for column, header in ipairs(frame.rosterHeaders) do
+            layoutRosterColumn(header, column, frame, nil, filtersExpanded and -158 or -82)
             local arrow = header.sortKey == (self.rosterSortField or "name") and (self.rosterSortAscending == false and " v" or " ^") or ""
             header.title:SetText(header.title:GetText():gsub(" [%^v]$", "") .. arrow)
             header:Show()
         end
         frame.listScroll:ClearAllPoints()
-        frame.listScroll:SetPoint("TOPLEFT", 8, filtersExpanded and -144 or -68)
+        frame.listScroll:SetPoint("TOPLEFT", 8, filtersExpanded and -182 or -106)
         if self.RefreshRosterFilters then
             frame.rosterHeaderRule:ClearAllPoints()
-            frame.rosterHeaderRule:SetPoint("TOPLEFT", 8, filtersExpanded and -139 or -63)
-            frame.rosterHeaderRule:SetPoint("TOPRIGHT", -8, filtersExpanded and -139 or -63)
+            frame.rosterHeaderRule:SetPoint("TOPLEFT", 16, filtersExpanded and -177 or -101)
+            frame.rosterHeaderRule:SetPoint("TOPRIGHT", -16, filtersExpanded and -177 or -101)
             frame.rosterEmpty:ClearAllPoints()
-            frame.rosterEmpty:SetPoint("TOPLEFT", 14, filtersExpanded and -158 or -82)
+            frame.rosterEmpty:SetPoint("TOPLEFT", 16, filtersExpanded and -196 or -120)
         end
-        frame.listScroll:SetPoint("BOTTOMRIGHT", -8, 8)
+        frame.listScroll:SetPoint("BOTTOMRIGHT", -20, 12)
         frame.rosterEmpty:SetShown(#rosterDisplay == 0)
+        frame.rosterEmpty:SetWidth(math.max(1, frame.listPanel:GetWidth() - 32))
+        self:StyleEmptyState(frame.rosterEmpty)
         frame.detailPanel:ClearAllPoints()
         frame.detailPanel:SetPoint("TOPRIGHT", -14, -88)
         frame.detailPanel:SetPoint("BOTTOMRIGHT", -14, 16)
         frame.detailPanel:SetWidth(270)
     else
         frame.listPanel:Hide()
+        frame.rosterTitle:Hide()
+        frame.rosterSummary:Hide()
         if self.RefreshRosterFilters then self:RefreshRosterFilters(false) end
         frame.listHeader:Show()
         frame.listRule:Show()
@@ -2045,9 +2534,9 @@ function GD:RefreshUI()
         frame.listScroll:SetPoint("TOPLEFT", 8, -48)
         frame.listScroll:SetPoint("BOTTOMRIGHT", -14, 8)
         frame.detailPanel:ClearAllPoints()
-        frame.detailPanel:SetPoint("TOPLEFT", 216, -88)
+        frame.detailPanel:SetPoint("TOPLEFT", CONTENT_LEFT + 8, -88)
         frame.detailPanel:SetPoint("BOTTOMRIGHT", -14, 16)
-        frame.detailPanel:SetWidth(math.max(100, frame:GetWidth() - 230))
+        frame.detailPanel:SetWidth(math.max(100, frame:GetWidth() - CONTENT_LEFT - 22))
     end
 
     local navIndex = 0
@@ -2065,13 +2554,16 @@ function GD:RefreshUI()
         local selected = tab == active
         local unread = self.GetTabUnreadCount and self:GetTabUnreadCount(tab) > 0
         button.unread:SetShown(unread == true)
-        button.label:SetWidth(unread and 115 or 155)
+        button.label:SetWidth(unread and SIDEBAR_WIDTH - 108 or SIDEBAR_WIDTH - 72)
         button.accent:SetShown(selected)
-        button.bg:SetColorTexture(selected and PANEL_ALT[1] or PANEL[1], selected and PANEL_ALT[2] or PANEL[2], selected and PANEL_ALT[3] or PANEL[3], 1)
-        setTextColor(button.label, selected and CREAM or MUTED_GOLD)
+        styleNavigation(button, selected, false)
     end
 
     local selected = #sections > 0 and math.min(math.max(self.selectedSection or 1, 1), #sections) or 0
+    if active == "Roster" and self.selectedRosterName then
+        selected = 0
+        for index, member in ipairs(rosterDisplay) do if member.name == self.selectedRosterName then selected = index; break end end
+    end
     if selected > 0 then self.selectedSection = selected end
     for index, section in ipairs(sections) do
         local row = frame.listRows[index]
@@ -2080,6 +2572,8 @@ function GD:RefreshUI()
             row:SetSize(210, 72)
             row.bg = row:CreateTexture(nil, "BACKGROUND")
             row.bg:SetAllPoints()
+            row:SetHighlightTexture("Interface/Buttons/WHITE8X8")
+            row:GetHighlightTexture():SetAllPoints(row)
             row.selectedMarker = row:CreateTexture(nil, "OVERLAY")
             row.selectedMarker:SetPoint("TOPLEFT", 0, -1)
             row.selectedMarker:SetPoint("BOTTOMLEFT", 0, 1)
@@ -2106,6 +2600,10 @@ function GD:RefreshUI()
                 cell:SetNonSpaceWrap(false)
                 row.columns[columnIndex] = cell
             end
+            row.roleBadge = row:CreateTexture(nil, "BACKGROUND", nil, 1)
+            row.roleBadge:SetPoint("LEFT", row.columns[5], "LEFT", -3, 0)
+            row.roleBadge:SetPoint("RIGHT", row.columns[5], "RIGHT", 3, 0)
+            row.roleBadge:SetHeight(20)
             row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
             row:SetScript("OnClick", function(self, mouseButton)
                 local memberName = self.rosterName
@@ -2122,6 +2620,7 @@ function GD:RefreshUI()
             frame.listRows[index] = row
         end
         row.sectionIndex = index
+        row:GetHighlightTexture():SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 0.10)
         local rowHeight = active == "Roster" and 34 or 72
         row:SetSize(math.max(180, frame.listChild:GetWidth() - 10), rowHeight)
         row:SetPoint("TOPLEFT", 4, -4 - (index - 1) * (rowHeight + (active == "Roster" and 1 or 0)))
@@ -2130,8 +2629,9 @@ function GD:RefreshUI()
         row.label:SetText(title)
         row.rosterName = active == "Roster" and frame.rosterDisplay and frame.rosterDisplay[index] and frame.rosterDisplay[index].name or nil
         if active == "Roster" then
+            for column, cell in ipairs(row.columns) do layoutRosterColumn(cell, column, frame, row) end
             local profile = row.rosterName and self:GetProfile(row.rosterName)
-            local summary = profile and table.concat({ profile.role or "", profile.spec or "" }, " · "):gsub("^ · ", ""):gsub(" · $", "")
+            local summary = profile and table.concat({ self:GetRosterRole(frame.rosterDisplay[index], profile) or "", profile.spec or "" }, " · "):gsub("^ · ", ""):gsub(" · $", "")
             local version = row.rosterName and self:GetAddonVersion(row.rosterName)
             local live = self.GetLiveAddonVersion and self:GetLiveAddonVersion(row.rosterName)
             local addonStatus = version and ("GuildDB v" .. version .. (live and "" or " (last known)")) or "Not yet detected"
@@ -2168,21 +2668,19 @@ function GD:RefreshUI()
             row.columns[2]:SetText(tostring(member.level or "-"))
             row.columns[3]:SetText(self:Display(member.rank or "Member"))
             row.columns[4]:SetText(self:Display(member.zone or "-"))
-            row.columns[5]:SetText(self:Display(profile.role or "-"))
+            row.columns[5]:SetText(self:Display(self:GetRosterRole(member, profile) or "-"))
             row.columns[6]:SetText(version or "X")
+            self:UpdateRosterRoleBadge(row, self:GetRosterRole(member, profile))
             for _, cell in ipairs(row.columns) do cell:Show() end
             row.label:Hide()
             row.meta:Hide()
-            if index == selected then
-                row.bg:SetColorTexture(PANEL_ALT[1], PANEL_ALT[2], PANEL_ALT[3], 1)
-            else
-                row.bg:SetColorTexture(index % 2 == 1 and PANEL_ALT[1] or PANEL[1], index % 2 == 1 and PANEL_ALT[2] or PANEL[2], index % 2 == 1 and PANEL_ALT[3] or PANEL[3], 1)
-            end
+            self:StyleRosterRow(row, index, index == selected, version)
         end
         row.label:SetWidth(math.max(100, row:GetWidth() - 20))
         row.meta:SetWidth(math.max(100, row:GetWidth() - 20))
         row.selectedMarker:SetShown(active == "Roster" and index == selected)
         if active ~= "Roster" then
+            row.roleBadge:Hide()
             local selectedRow = index == (self.selectedSection or 1)
             local color = selectedRow and PANEL_ALT or PANEL
             row.bg:SetColorTexture(color[1], color[2], color[3], 1)
@@ -2211,7 +2709,7 @@ function GD:RefreshUI()
     frame.detailScroll:ClearAllPoints()
     if isPvP then
         frame.detailScroll:SetPoint("TOPLEFT", 10, -218)
-        frame.detailScroll:SetPoint("BOTTOMRIGHT", -10, (self:CanManagePvPSeason() or frame.pvpView == "Nemesis") and 54 or 12)
+        frame.detailScroll:SetPoint("BOTTOMRIGHT", -28, (self:CanManagePvPSeason() or frame.pvpView == "Nemesis") and 54 or 12)
     else
         frame.detailScroll:SetPoint("TOPLEFT", 10, -66)
         frame.detailScroll:SetPoint("BOTTOMRIGHT", -28, 54)
@@ -2228,8 +2726,8 @@ function GD:RefreshUI()
     frame.contentActionButton:SetShown(actionVisible)
     frame.contentActionButton:EnableMouse(true)
     frame.contentActionButton:ClearAllPoints()
-    frame.contentActionButton:SetSize(130, 26)
-    frame.contentActionButton:SetPoint("TOPRIGHT", frame.detailPanel, "TOPRIGHT", -18, -12)
+    frame.contentActionButton:SetSize(130, GD.UI.controlHeight)
+    frame.contentActionButton:SetPoint("TOPRIGHT", frame.detailPanel, "TOPRIGHT", -GD.UI.padding, -GD.UI.padding)
     frame.profileEditButton:SetShown(active == "Roster")
     frame.rosterInviteButton:SetShown(active == "Roster" and self.selectedRosterName ~= nil)
     if active ~= "Roster" then self:RefreshRosterRankControls(nil) end
@@ -2249,16 +2747,24 @@ function GD:RefreshUI()
         frame.eventEmpty:Hide()
         for _, row in ipairs(frame.eventRows) do row:Hide() end
     end
-    for _, row in ipairs(frame.actionRows) do row:Hide() end
-    for _, card in ipairs(frame.pollCards or {}) do card:Hide() end
+    if active ~= "Announcements" then for _, row in ipairs(frame.actionRows) do row:Hide() end end
+    if active ~= "Polls" then for _, card in ipairs(frame.pollCards or {}) do card:Hide() end end
     if frame.pollEmpty then frame.pollEmpty:Hide() end
     if frame.actionEmpty then frame.actionEmpty:Hide() end
     frame.detailChild:SetWidth(math.max(100, frame.detailScroll:GetWidth() - 4))
     frame.detailBody:SetWidth(math.max(80, frame.detailScroll:GetWidth() - 28))
     frame.detailTitle:SetWidth(math.max(120, frame.detailPanel:GetWidth() - 36))
+    frame.detailTitle:ClearAllPoints()
+    frame.detailTitle:SetPoint("TOPLEFT", 18, -14)
     frame.detailTitle:SetWordWrap(active ~= "Roster")
     frame.detailTitle:SetNonSpaceWrap(active ~= "Roster")
     frame.detailMeta:SetWidth(math.max(100, frame.detailPanel:GetWidth() - 36))
+    frame.detailMeta:ClearAllPoints()
+    frame.detailMeta:SetPoint("TOPLEFT", frame.detailTitle, "BOTTOMLEFT", 0, -5)
+    frame.detailMeta:SetHeight(16)
+    frame.detailRule:ClearAllPoints()
+    frame.detailRule:SetPoint("TOPLEFT", 14, -58)
+    frame.detailRule:SetPoint("TOPRIGHT", -14, -58)
     frame.listChild:SetWidth(math.max(100, frame.listScroll:GetWidth() - 4))
     if active == "Settings" then
         -- Hiding a pressed button cancels its pending mouse-up click. Settings
@@ -2273,7 +2779,7 @@ function GD:RefreshUI()
         frame.detailBody:Show()
         local name = self.selectedRosterName
         local member
-        for _, candidate in ipairs(frame.rosterDisplay or self.roster or {}) do
+        for _, candidate in ipairs(self.roster or {}) do
             if candidate.name == name then member = candidate; break end
             if name then
                 local selectedBase = (name:match("^([^-]+)") or name):lower()
@@ -2294,19 +2800,18 @@ function GD:RefreshUI()
         self:RefreshRosterRankControls(name)
         local profile = self:GetProfile(name)
         local function value(field)
+            if field == "role" then return self:Display(self:GetRosterRole(member or name, profile) or "Not set") end
             return self:Display(profile and profile[field] ~= "" and profile[field] or "Not set")
         end
-        local version = name and self:GetAddonVersion(name)
         local levelText = member and member.level and ("Level " .. member.level) or "Level unknown"
         local classText = member and member.class or "Class unknown"
-        frame.detailMeta:SetText(levelText .. "  -  " .. value("race") .. "  -  " .. self:Display(classText) .. "  -  " .. (member and self:Display(member.rank) or "Guild member"))
+        frame.detailMeta:SetText(levelText .. " " .. self:Display(classText) .. "\n" .. (member and self:Display(member.rank) or "Guild member"))
         frame.detailTitle:SetText(self:Display(name or "Roster"))
-        local status = member and (member.online and "Online" or "Offline") or "Unavailable"
-        local zone = member and member.zone and member.zone ~= "" and self:Display(member.zone) or "Unknown"
-        local live = self.GetLiveAddonVersion and self:GetLiveAddonVersion(name)
-        local addonLine = "GuildDB  " .. (version and ("v" .. version .. (live and "" or " (last known)")) or "Not yet detected") .. "\n\n"
-        frame.detailBody:SetText(addonLine .. "Status: " .. status .. "  -  " .. zone .. "\n\nRole: " .. value("role") .. "\n\nProfessions:")
-        self:ShowRosterProfessions(frame, profile and profile.professions, "Specialization: " .. value("spec") .. "\n\nTime zone: " .. value("timezone") .. "\n\nAlts: " .. value("alts"))
+        self:ShowRosterIdentity(frame, member, profile, name)
+        local muted = self:GetAppearanceColors().muted
+        local labelColor = ("|cff%02x%02x%02x"):format(math.floor(muted[1] * 255), math.floor(muted[2] * 255), math.floor(muted[3] * 255))
+        frame.detailBody:SetText(labelColor .. "Specialization|r\n" .. value("spec") .. "\n\n" .. labelColor .. "Professions|r")
+        self:ShowRosterProfessions(frame, profile and profile.professions, labelColor .. "Character details|r\nRace: " .. value("race") .. "\nTime zone: " .. value("timezone") .. "\nAlts: " .. value("alts"))
     elseif active == "PvP" then
         self:HideSettingsControls()
         frame.detailBody:Hide()
@@ -2319,7 +2824,7 @@ function GD:RefreshUI()
         frame.pvpMyButton:SetShown(not isRivals)
         frame.pvpRivalSort:SetText(frame.pvpRivalDeaths and "Killed me most" or "Most killed")
         frame.detailTitle:SetWidth(math.min(390, math.max(250, frame.detailPanel:GetWidth() - 500)))
-        frame.detailTitle:SetText(isBounty and "BOUNTY BOARD" or isRivals and "NEMESIS" or "PVP LEADERBOARD")
+        frame.detailTitle:SetText(isBounty and "Bounty board" or isRivals and "Nemesis" or "PvP leaderboard")
         local season, ranking, ownScore, ownRank = self:GetPvPLeaderboard(frame.pvpAllTime, frame.pvpSelectedStart)
         local deadline = season.ends and season.ends > 0 and season.ends
         local seasonStatus = ""
@@ -2370,7 +2875,7 @@ function GD:RefreshUI()
             return tostring(name or ""):lower():gsub("%s", "")
         end
         local guildMembers, classByName, rosterComplete = pvpGuildRoster(characterKey, self)
-        local boardWidth = math.max(1, frame.detailPanel:GetWidth() - 28)
+        local boardWidth = math.max(1, frame.detailPanel:GetWidth() - 46)
         local labels = isBounty and { "#", "ENEMY", "DEATHS", "BONUS", "STATUS", "LAST ENCOUNTER" }
             or isRivals and { "#", "ENEMY", "KILLS", "DEATHS", "K/D", "LAST ENCOUNTER" }
             or { "#", "PLAYER", "RANK", "POINTS", "KILLS", "DEATHS", "K/D", "LAST KILL" }
@@ -2389,6 +2894,8 @@ function GD:RefreshUI()
                 row.bg = row:CreateTexture(nil, "BACKGROUND")
                 row.bg:SetAllPoints()
                 row.rank = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+                row:SetHighlightTexture("Interface/Buttons/WHITE8X8")
+                row:GetHighlightTexture():SetAllPoints(row)
                 row.player = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
                 row.pvpRank = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
                 row.points = row:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -2399,6 +2906,7 @@ function GD:RefreshUI()
                 frame.pvpRows[i] = row
             end
             layoutPvPRow(row, boardWidth, isRivals)
+            row:GetHighlightTexture():SetVertexColor(GOLD[1], GOLD[2], GOLD[3], 0.10)
             row:ClearAllPoints()
             row:SetPoint("TOPLEFT", 4, -4 - (i - 1) * 36)
             row:SetPoint("RIGHT", frame.detailChild, "RIGHT", -4, 0)
@@ -2428,9 +2936,12 @@ function GD:RefreshUI()
             row.bg:SetColorTexture(i % 2 == 1 and PANEL_ALT[1] or PANEL[1], i % 2 == 1 and PANEL_ALT[2] or PANEL[2], i % 2 == 1 and PANEL_ALT[3] or PANEL[3], 1)
             row:Show()
         end
+        frame.pvpDisplay = ranking
         for i = #ranking + 1, #frame.pvpRows do frame.pvpRows[i]:Hide() end
         if #ranking == 0 then
             frame.pvpEmpty:SetText(not self.guildName and "Join a guild to see PvP stats." or isBounty and "No bounty activity yet. Three guild deaths to the same enemy opens a bounty." or isRivals and "No personal rivalries in this period with an encounter in the last 3 days." or "No outdoor PvP kills recorded this season yet.")
+            frame.pvpEmpty:SetWidth(math.max(1, frame.detailChild:GetWidth() - 24))
+            self:StyleEmptyState(frame.pvpEmpty)
             frame.pvpEmpty:Show()
         else
             frame.pvpEmpty:Hide()
@@ -2440,7 +2951,7 @@ function GD:RefreshUI()
         self:HideSettingsControls()
         frame.detailBody:Hide()
         frame.detailTitle:SetWidth(math.min(420, frame.detailPanel:GetWidth() - 250))
-        frame.detailTitle:SetText("RAID SIGNUPS")
+        frame.detailTitle:SetText("Raid signups")
         frame.detailMeta:SetText("Choose your attendance, spec and role. The GM checks attending players for invites.")
         local events = self.GetUpcomingEvents and self:GetUpcomingEvents() or {}
         local player = self:PlayerName()
@@ -2644,6 +3155,10 @@ function GD:RefreshUI()
             row:SetPoint("TOPLEFT", 4, -eventY)
             row:SetPoint("RIGHT", frame.detailChild, "RIGHT", -4, 0)
             row.title:SetText(self:Display(event.title) .. ((event.calendarSettings or {}).seriesId and " |cff8ba7bf[Weekly]|r" or ""))
+            row.title:SetTextColor(unpack(CREAM))
+            row.accent:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.7)
+            row.rosterRule:SetColorTexture(PANEL_ALT[1] + 0.10, PANEL_ALT[2] + 0.10, PANEL_ALT[3] + 0.10, 0.8)
+            for _, stat in ipairs(row.statCards) do stat.bg:SetColorTexture(unpack(PANEL)) end
             row.title:SetWidth(math.max(180, frame.detailChild:GetWidth() - 200))
             local calendarSettings = event.calendarSettings or {}
             local category = calendarSettings.category or (event.eventType == "raid" and "Raid" or "Other")
@@ -2802,7 +3317,9 @@ function GD:RefreshUI()
                 signup.note:SetWidth(available)
                 signup.note:SetText(GD:Display(response.note or ""))
                 signup.tooltipText = GD:Display(className) .. " - " .. GD:Display(response.spec or "Spec not set") .. "\n" .. (response.role or "Role not set") .. " - " .. values[5] .. ((response.note or "") ~= "" and ("\n" .. GD:Display(response.note)) or "")
-                if response.status == "going" and selection and selection.selected then signup.band:SetColorTexture(0.07, 0.16, 0.22, 1) end
+                if response.status == "going" and selection and selection.selected then
+                    signup.band:SetColorTexture(PANEL[1] * 0.85 + GOLD[1] * 0.15, PANEL[2] * 0.85 + GOLD[2] * 0.15, PANEL[3] * 0.85 + GOLD[3] * 0.15, 1)
+                end
                 signup.remove:SetPoint("TOPRIGHT", row, "TOPRIGHT", -16, -281 - (index - 1) * 44)
                 signup.remove.eventId, signup.remove.player = event.id, name
                 signup.remove:SetShown(not event.preview and (GD:IsRaidGM() or name == player))
@@ -2869,6 +3386,8 @@ function GD:RefreshUI()
         for i = #events + 1, #frame.eventRows do frame.eventRows[i]:Hide() end
         if #events == 0 then
             frame.eventEmpty:SetText(self.guildName and "No upcoming raids or events are scheduled." or "Join a guild to view its calendar.")
+            frame.eventEmpty:SetWidth(math.max(1, frame.detailChild:GetWidth() - 24))
+            self:StyleEmptyState(frame.eventEmpty)
             frame.eventEmpty:Show()
         else
             frame.eventEmpty:Hide()
@@ -2877,23 +3396,24 @@ function GD:RefreshUI()
     elseif active == "Polls" and self.RefreshPollCards then
         self:HideSettingsControls()
         frame.detailBody:Hide()
-        frame.detailTitle:SetText("POLLS")
+        frame.detailTitle:SetText("Polls")
         self:RefreshPollCards(frame)
     elseif active == "Requests" then
         self:HideSettingsControls()
         frame.detailBody:Hide()
         frame.detailScroll:Hide()
-        frame.detailTitle:SetText("REQUESTS")
+        frame.detailTitle:SetText("Requests")
         frame.detailMeta:Hide()
         frame.detailRule:Hide()
         self:RefreshRequests(frame, showInputForm)
     elseif isActionList then
         self:HideSettingsControls()
         frame.detailBody:Hide()
-        frame.detailTitle:SetText(active:upper())
-        local entries, y = {}, 4
+        frame.detailTitle:SetText(active)
+        local entries, y, rowCount = {}, 4, 0
         local function addActionRow(title, subtitle, actions, body)
-            local index = #frame.actionRows + 1
+            rowCount = rowCount + 1
+            local index = rowCount
             local row = frame.actionRows[index]
             if not row then
                 row = CreateFrame("Frame", nil, frame.detailChild)
@@ -2924,8 +3444,10 @@ function GD:RefreshUI()
             row:SetPoint("TOPLEFT", 4, -y)
             row:SetPoint("RIGHT", frame.detailChild, "RIGHT", -4, 0)
             row.title:SetText(title)
+            row.title:SetTextColor(unpack(CREAM))
             row.title:SetWidth(textWidth)
             row.subtitle:SetText(subtitle or "")
+            row.subtitle:SetTextColor(unpack(MUTED_GOLD))
             row.subtitle:SetWidth(textWidth)
             if body and body ~= "" then
                 row.body:SetText(body)
@@ -2946,10 +3468,12 @@ function GD:RefreshUI()
                 if not button then
                     button = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
                     GD:StyleButton(button, "primary")
-                    button:SetSize(76, 22)
+                    button:SetSize(76, GD.UI.controlHeight)
                     row.buttons[buttonIndex] = button
                 end
                 button:SetText(action.label)
+                button.GuildDBActionVariant = action.label == "Delete" and "danger" or "secondary"
+                self:StyleButton(button, button.GuildDBActionVariant)
                 GD:StyleButton(button, action.label == "Delete" and "secondary" or "primary")
                 button:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8 - (buttonIndex - 1) * 82, -8)
                 button:SetScript("OnClick", action.click)
@@ -2981,12 +3505,14 @@ function GD:RefreshUI()
                 addActionRow(self:Display(title), meta, actions, self:Display(postText))
             end
         end
+        for index = rowCount + 1, #frame.actionRows do frame.actionRows[index]:Hide() end
         if #entries == 0 then
             frame.actionEmpty = frame.actionEmpty or frame.detailChild:CreateFontString(nil, "OVERLAY", "GameFontNormal")
             frame.actionEmpty:SetPoint("TOPLEFT", 12, -14)
             local emptyText = active == "Announcements" and "No announcements yet. Officers can create the first post." or "No active posts."
             frame.actionEmpty:SetText(emptyText)
-            frame.actionEmpty:SetTextColor(CREAM[1], CREAM[2], CREAM[3])
+            frame.actionEmpty:SetWidth(math.max(1, frame.detailChild:GetWidth() - 24))
+            self:StyleEmptyState(frame.actionEmpty)
             frame.actionEmpty:Show()
         elseif frame.actionEmpty then frame.actionEmpty:Hide() end
         frame.detailChild:SetHeight(math.max(frame.detailScroll:GetHeight(), y + 8))
@@ -3004,6 +3530,26 @@ function GD:RefreshUI()
     if active == "Guild Achievements" and self.RefreshActivity then self:RefreshActivity() end
     if active == "Recruitment" and self.RefreshRecruitment then self:RefreshRecruitment() end
     if active == "DKP" and self.RefreshDKP then self:RefreshDKP() end
+    if active == "Roster" then
+        frame.rosterRenderContext, frame.rosterDetailSignature = rosterContext(frame), rosterDetailSignature()
+    end
+end
+
+function GD:RefreshUI()
+    local frame = self.frame
+    if not frame then return end
+    local positions = self:CaptureScrollPositions()
+    local rosterAnchor = frame.activeTab == "Roster" and self.activeTab == "Roster"
+        and self:CaptureListScroll(frame.listScroll, frame.rosterDisplay, 35, function(member) return member.name end, 4)
+    local pvpAnchor = frame.activeTab == "PvP" and self.activeTab == "PvP"
+        and self:CaptureListScroll(frame.detailScroll, frame.pvpDisplay, 36, function(score) return score.name end, 4)
+    local ok, err = pcall(refreshUI, self)
+    if ok then
+        if rosterAnchor then self:RestoreListScroll(frame.listScroll, rosterAnchor, frame.rosterDisplay, 35, function(member) return member.name end, 4) end
+        if pvpAnchor then self:RestoreListScroll(frame.detailScroll, pvpAnchor, frame.pvpDisplay, 36, function(score) return score.name end, 4) end
+    end
+    self:RestoreScrollPositions(positions)
+    if not ok then error(err, 0) end
 end
 
 local function rebuildRoster()
@@ -3022,7 +3568,7 @@ local function rebuildRoster()
         return a.name:lower() < b.name:lower()
     end)
     GD.roster = roster
-    GD:RefreshUI()
+    GD:QueueUIRefresh()
 end
 GD.RebuildRoster = rebuildRoster
 GD:RegisterEventHandler("PLAYER_LOGIN", function() build(); rebuildRoster() end)

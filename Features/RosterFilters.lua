@@ -6,7 +6,7 @@ local function lower(value) return tostring(value or ""):lower():match("^%s*(.-)
 function GD:RosterMemberMatchesFilters(member, profile, filters)
     filters, profile = filters or {}, profile or {}
     if filters.class and filters.class ~= "" and lower(member.classFile or member.class) ~= lower(filters.class) then return false end
-    local role = lower(profile.role)
+    local role = lower(self:GetRosterRole(member, profile))
     if role == "damage" or role == "damage dealer" then role = "dps" end
     if role ~= "tank" and role ~= "healer" and role ~= "dps" then role = "unknown" end
     if filters.role and filters.role ~= "" and role ~= lower(filters.role) then return false end
@@ -48,15 +48,15 @@ end
 
 local function build(frame)
     local bar = CreateFrame("Frame", nil, frame.listPanel)
-    bar:SetPoint("TOPLEFT", 10, -39)
-    bar:SetPoint("TOPRIGHT", -10, -39)
+    bar:SetPoint("TOPLEFT", GD.UI.padding, -77)
+    bar:SetPoint("TOPRIGHT", -GD.UI.padding, -77)
     bar:SetHeight(76)
     frame.rosterFilterBar = bar
     bar.fields, bar.labels = {}, {}
     local toggle = CreateFrame("Button", nil, frame.listPanel, "UIPanelButtonTemplate")
     frame.rosterFilterToggle = toggle
     toggle:SetSize(112, 26)
-    toggle:SetPoint("TOPRIGHT", -10, -10)
+    toggle:SetPoint("TOPRIGHT", -GD.UI.padding, -48)
     toggle:SetScript("OnClick", function()
         frame.rosterFiltersExpanded = not frame.rosterFiltersExpanded
         GD:RefreshUI()
@@ -191,8 +191,8 @@ function GD:RefreshRosterFilters(visible, count)
             for _, option in ipairs(choicesFor(key)) do if option.value == (filters[key] or "") then selected = option.label; break end end
             control:SetSize(width, 26)
             control:SetPoint("TOPLEFT", x, -17)
-            control:SetText((selected or filters[key] or "All") .. "  v")
-            self:StyleButton(control, filters[key] and filters[key] ~= "" and "primary" or nil)
+            control:SetText(selected or filters[key] or "All")
+            self:StyleDropdown(control, filters[key] and filters[key] ~= "" and "primary" or nil)
         end
         x = x + width + 8
     end

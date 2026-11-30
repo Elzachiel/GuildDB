@@ -277,6 +277,7 @@ local function receive(kind, recordID, ts, author, content, sender)
         return
     end
     if rank > 1 then return end
+    if (kind == "DKX" or kind == "DKV") and rank ~= 0 then return end
     local storageKey, previous = kind .. ":" .. recordID, get(kind, recordID)
     if previous then
         if kind == "DKU" or kind == "DKS" then
@@ -738,7 +739,7 @@ function GD:GetDKPRaidSummary(raidID)
     return summary
 end
 function GD:ReverseDKPRecord(recordID, reason)
-    if not allowed() then return false, "Only the GM or rank 1 officers can reverse DKP entries." end
+    if not self:IsDKPEnabled() or not self:CanAdjustDKP() then return false, "Only the Guild Master can reverse DKP entries." end
     local source = self:GetDKPBucket().dkpAwards[recordID]
     if not source or source.reverses or source.amount == 0 or #recordID > 96 then return false, "Select an original DKP entry to reverse." end
     if get("DKX", recordID) then return false, "This entry has already been reversed." end
@@ -765,6 +766,7 @@ function GD:StopStaleDKPRecording(recordID, scope, recovery)
 end
 local function raidFields(a) return { a.revision, a.owner, a.label, a.started, a.ended, a.zone, pack(a.participants) } end
 local function raidEvent(raid, kind, label, boss)
+    if not GD:CanAdjustDKP() then return false, "Only the Guild Master can award raid DKP." end
     if not allowed() or key(raid.data.owner) ~= key(own()) or raid.data.ended > 0 then return false, "Only the recording raid's host can award attendance or kills." end
     local participants = GD:GetDKPParticipants(true)
     if #participants == 0 then return false, "No connected guild members are currently in the raid or party." end
@@ -776,7 +778,7 @@ local function raidEvent(raid, kind, label, boss)
     return publish("DKV", recordID, { raid.id, kind, label, boss or "", pack(participants) })
 end
 function GD:StartDKPRaid(label)
-    if not allowed() then return false, "Only the GM or rank 1 officers can record a raid." end
+    if not allowed() or not self:CanAdjustDKP() then return false, "Only the Guild Master can start a recording that awards raid DKP." end
     if self:GetDKPActiveRaid() then return false, "End the current recording before starting another raid." end
     if not clean(label, 100) or not label:find("%S") then return false, "Enter a raid name." end
     local participants = self:GetDKPParticipants(true)
@@ -947,7 +949,7 @@ function GD:ExportDKPBackup()
 end
 function GD:ImportDKPBackup(value)
     if self:IsDKPSoloTesting() then return false, "Exit Solo Test before restoring guild DKP." end
-    if not allowed() then return false, "Only officers can restore DKP backups." end
+    if not allowed() or not self:CanAdjustDKP() then return false, "Only the Guild Master can restore DKP backups." end
     if type(value) ~= "string" or #value > 2000000 then return false, "Backup is missing or too large (2 MB maximum)." end
     value = value:gsub("\r", "")
     local header, rest = value:match("^([^\n]+)\n?(.*)$")

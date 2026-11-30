@@ -270,10 +270,33 @@ local function transferRecruitAuto(panel)
     session.panel = panel
 end
 
+local function autoRecruitTotals(session)
+    return session.sent .. " whispered | " .. session.skipped .. " skipped | " .. math.max(0, #session.queue - session.index + 1) .. " remaining"
+end
+
+local function autoRecruitClock()
+    return GetTime and GetTime() or time()
+end
+
+local function nextAutoRecruit(session)
+    for index = session.index, #session.queue do
+        local id = session.queue[index]
+        local record = session.db.candidates[id]
+        if record and record.status == "New" and not contacted(record)
+            and session.search.ids[id] and recentlySeen(session.db, id) and matchesLevel(session.search, record.level)
+            and record.guildKnown ~= false and (not record.guild or record.guild == "")
+            and (record.skipUntil or 0) <= time() and not joined(record.name) then return record.name end
+    end
+end
+
 function GD:GetRecruitAutoSummary()
     local session = self.recruitAuto
     if session then
-        return "Auto Recruit: " .. session.sent .. "/" .. #session.queue .. " whispered; " .. session.skipped .. " skipped."
+        local name = nextAutoRecruit(session)
+        local wait = math.ceil(math.max(0, (session.nextWhisperAt or autoRecruitClock()) - autoRecruitClock(),
+            (session.db.lastContact or 0) + CONTACT_DELAY - time()))
+        return autoRecruitTotals(session) .. "\n" .. (name and ("Next: " .. self:Display(name) .. " | Next whisper in " .. wait .. "s.")
+            or "Checking remaining candidates...")
     end
 end
 
@@ -281,7 +304,8 @@ function GD:StopRecruitAuto(reason)
     local session = self.recruitAuto
     if not session then return true, "Auto Recruit is off." end
     self.recruitAuto = nil
-    local message = "Auto Recruit stopped: " .. (reason or "stopped by you.") .. " " .. session.sent .. " whispered."
+    local message = "Auto Recruit stopped: " .. (reason or "stopped by you.") .. "\n" .. autoRecruitTotals(session)
+    session.result = message
     searchFeedback(message)
     refresh()
     return true, message
@@ -331,7 +355,11 @@ function GD:ToggleRecruitAuto(panel)
         if today(db) >= DAILY_LIMIT then GD:StopRecruitAuto("daily contact limit reached."); return end
         -- Manual contacts share this cooldown. Wait rather than discarding the queue.
         local wait = (db.lastContact or 0) + CONTACT_DELAY - time()
-        if wait > 0 then C_Timer.After(wait, step); return end
+        if wait > 0 then
+            session.nextWhisperAt = autoRecruitClock() + wait
+            C_Timer.After(wait, step)
+            return
+        end
         while session.index <= #queue do
             local id = queue[session.index]
             session.index = session.index + 1
@@ -340,9 +368,14 @@ function GD:ToggleRecruitAuto(panel)
                 and search.ids[id] and recentlySeen(db, id) and matchesLevel(search, record.level)
                 and not GD:GetRecruitContactBlock(id, "whisper") then
                 local ok, message = GD:ContactRecruit(id, "whisper")
-                if not ok then GD:StopRecruitAuto(message); return end
+                if not ok then
+                    session.index = session.index - 1
+                    GD:StopRecruitAuto(message)
+                    return
+                end
                 session.sent = session.sent + 1
                 if session.index > #queue then GD:StopRecruitAuto("queue finished."); return end
+                session.nextWhisperAt = autoRecruitClock() + AUTO_WHISPER_DELAY
                 refresh()
                 C_Timer.After(AUTO_WHISPER_DELAY, step)
                 return
@@ -362,7 +395,7 @@ function GD:ToggleRecruitAuto(panel)
     end
     C_Timer.After(1, watch)
     step()
-    return true, self:GetRecruitAutoSummary() or "Auto Recruit finished."
+    return true, self:GetRecruitAutoSummary() or session.result or "Auto Recruit finished."
 end
 
 function GD:SearchRecruits(query)
@@ -388,7 +421,9 @@ function GD:SearchRecruits(query)
     local ok, result
     if C_FriendList and send == C_FriendList.SendWho then
         local origin = Enum and Enum.SocialWhoOrigin and Enum.SocialWhoOrigin.Social or 1
-        ok, result = pcall(send, filter, origin)
+        -- Supply independent, unrestricted filters rather than inheriting the
+        -- native Who window's class, race or zone selections.
+        ok, result = pcall(send, filter, origin, { classIDs = {}, raceIDs = {}, uiMapIDs = {} })
     else
         ok, result = pcall(send, filter)
     end
@@ -417,7 +452,7 @@ function GD:ImportRecruitWho(search)
     local count = C_FriendList and C_FriendList.GetNumWhoResults or GetNumWhoResults
     local info = C_FriendList and C_FriendList.GetWhoInfo or GetWhoInfo
     if not count or not info then return false, "Who results are unavailable. Add candidates by name instead." end
-    local ok, total = pcall(count)
+    local ok, total, serverTotal = pcall(count)
     if not ok or type(total) ~= "number" then return false, "Who results could not be read." end
     if not search then
         local panel = self.frame and self.frame.recruitment
@@ -427,7 +462,7 @@ function GD:ImportRecruitWho(search)
     if not search then return false, "Enter a level or an ascending range, such as 22 or 50-60." end
     if search.guild ~= self.guildKey or search.owner ~= key(self:PlayerName()) then return false, "That search belongs to another recruiter or guild." end
     search.ids = {}
-    local added, new, unknown, rejected = 0, 0, 0, 0
+    local added, new, unknown, rejected, guilded, outside = 0, 0, 0, 0, 0, 0
     local rejection
     for index = 1, math.min(total, 100) do
         local readable, first, guild, level, _, class, zone = pcall(info, index)
@@ -444,6 +479,8 @@ function GD:ImportRecruitWho(search)
                 if tonumber(level) then existing.level = tonumber(level) end
             end
             if type(guild) ~= "string" then unknown = unknown + 1 end
+            if type(guild) == "string" and guild ~= "" then guilded = guilded + 1 end
+            if not matchesLevel(search, level) then outside = outside + 1 end
             -- Unknown guild information is not evidence that a player is unguilded.
             if type(name) == "string" and guild == "" and matchesLevel(search, level) then
                 local saved, message, record = self:AddRecruitCandidate(name, class, level, zone)
@@ -461,20 +498,21 @@ function GD:ImportRecruitWho(search)
     end
     search.state, search.completedAt = "complete", time()
     search.message = added .. " unguilded candidate(s), " .. new .. " uncontacted. Levels: " .. search.query .. "."
+    search.message = search.message .. " Who returned " .. total .. " player(s); " .. guilded .. " already in guilds."
+    if outside > 0 then search.message = search.message .. " " .. outside .. " outside your level range." end
+    if type(serverTotal) == "number" and serverTotal > total then
+        search.message = search.message .. " Results capped; try a smaller level range."
+    end
     if rejected > 0 then search.message = search.message .. " " .. rejected .. " not saved: " .. (rejection or "Unknown error.") end
     if unknown > 0 then search.message = search.message .. " Guild information unavailable for " .. unknown .. "." end
-    if total == 0 then search.message = search.message .. " Try again after a few seconds, or import results from the game's Who window."
+    if total == 0 then search.message = search.message .. " No players returned. Retry, or search in the game's Who window and import results."
+    elseif added == 0 and guilded == total then search.message = search.message .. " All returned players have guilds; try another level range."
     elseif new == 0 and added > 0 then search.message = search.message .. " Check Contacted or All saved."
     elseif new > 0 then search.message = search.message .. " Select a name below." end
     self.recruitSearch = search
     self.recruitSavedView = nil
     searchFeedback(search.message)
-    local panel = self.recruitPopout
     refresh()
-    if panel and panel:IsShown() and panel.owner == tostring(self.guildKey) .. ":" .. key(self:PlayerName()) then
-        local records = self:GetRecruitCandidates(panel.filter or "All", "", panel.query:GetText())
-        if #records > 0 then panel.candidateMenu.offset = 0; panel.candidateMenu:Show(); refresh() end
-    end
     return true, search.message
 end
 
@@ -499,8 +537,6 @@ GD:RegisterEventHandler("WHO_LIST_UPDATE", function()
     local pending = GD.recruitWhoPending
     if not pending then return end
     GD.recruitWhoPending = nil
-    local set = C_FriendList and C_FriendList.SetWhoToUi or SetWhoToUI
-    if set then pcall(set, false) end
     if pending.guild == GD.guildKey and pending.owner == key(GD:PlayerName()) and allowed()
         and GD.recruitSearch == pending.search then
         local ok, message = GD:ImportRecruitWho(pending.search)
@@ -510,6 +546,9 @@ GD:RegisterEventHandler("WHO_LIST_UPDATE", function()
             refresh()
         end
     end
+    -- Consume this reply before releasing Who routing back to chat.
+    local set = C_FriendList and C_FriendList.SetWhoToUi or SetWhoToUI
+    if set then pcall(set, false) end
 end)
 GD:RegisterEventHandler("CHAT_MSG_WHISPER", function(_, message, sender)
     local record = candidate(sender)
@@ -528,7 +567,7 @@ end
 local function input(parent, x, y, width, limit)
     local widget = CreateFrame("EditBox", nil, parent, "BackdropTemplate")
     widget:SetPoint("TOPLEFT", x, y)
-    widget:SetSize(width, 26)
+    widget:SetSize(width, GD.UI.controlHeight)
     widget:SetAutoFocus(false)
     widget:SetMaxLetters(limit)
     GD:StyleEditBox(widget)
@@ -538,7 +577,7 @@ end
 local function button(panel, text, x, y, width, callback, parent)
     local widget = CreateFrame("Button", nil, parent or panel.content, "UIPanelButtonTemplate")
     widget:SetPoint("TOPLEFT", x, y)
-    widget:SetSize(width, 26)
+    widget:SetSize(width, GD.UI.controlHeight)
     widget:SetText(text)
     widget:SetScript("OnClick", function()
         if not allowed() then refresh(); return end
@@ -577,23 +616,23 @@ local function build(frame)
     local function card(parent, title, subtitle)
         local box = CreateFrame("Frame", nil, parent, "BackdropTemplate")
         box:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
-        text(box, title, 14, -12, "accent", "GameFontNormal")
+        text(box, title, 14, -12, "text", "GameFontNormal")
         local hint = text(box, subtitle, 14, -33, "muted")
         hint:SetPoint("TOPRIGHT", -14, -33)
         hint:SetHeight(28)
         panel.cards[#panel.cards + 1] = box
         return box
     end
-    panel.title = text(panel, "Recruitment", 16, -16, "accent", "GameFontNormalLarge")
+    panel.title = text(panel, "Recruitment", 16, -16, "text", "GameFontNormalLarge")
     panel.summary = text(panel, "", 16, -42, "muted")
     panel.status = text(panel, "Choose a candidate to get started.", 16, -12, "muted")
     panel.status:ClearAllPoints()
     panel.status:SetPoint("BOTTOMLEFT", 16, 10)
     panel.status:SetPoint("BOTTOMRIGHT", -16, 10)
-    panel.status:SetHeight(28)
+    panel.status:SetHeight(42)
     panel.scroll = CreateFrame("ScrollFrame", nil, panel)
     panel.scroll:SetPoint("TOPLEFT", 16, -108)
-    panel.scroll:SetPoint("BOTTOMRIGHT", -30, 48)
+    panel.scroll:SetPoint("BOTTOMRIGHT", -30, 62)
     panel.content = CreateFrame("Frame", nil, panel.scroll)
     panel.content:SetSize(740, 480)
     panel.scroll:SetScrollChild(panel.content)
@@ -602,7 +641,7 @@ local function build(frame)
     panel.messagesPage = CreateFrame("Frame", nil, panel.content)
     panel.messagesPage:SetAllPoints()
     for index, page in ipairs({ "Candidates", "Messages" }) do
-        local tab = button(panel, page, 16 + (index - 1) * 132, -68, 122, function()
+        local tab = button(panel, page, 16 + (index - 1) * 130, -68, 122, function()
             panel.page = page
             panel.scroll:SetVerticalScroll(0)
             refresh()
@@ -610,17 +649,19 @@ local function build(frame)
         end, panel)
         if page == "Candidates" then panel.candidatesTab = tab else panel.messagesTab = tab end
     end
-    button(panel, "Pop out", 280, -68, 110, function() return GD:ShowRecruitPopout() end, panel)
+    panel.popout = button(panel, "Pop out", 280, -68, 110, function() return GD:ShowRecruitPopout() end, panel)
     panel.auto = button(panel, "Auto Recruit", 400, -68, 126, function() return GD:ToggleRecruitAuto(panel) end, panel)
 
-    panel.findBox = card(panel.candidatesPage, "Find players", "Search Who for unguilded players, or add a full character name.")
+    panel.findBox = card(panel.candidatesPage, "Find players", "Search for unguilded players or manage your saved candidates.")
     panel.findBox:SetPoint("TOPLEFT")
     panel.findBox:SetPoint("TOPRIGHT")
-    panel.findBox:SetHeight(136)
+    panel.findBox:SetHeight(176)
+    text(panel.findBox, "Level or range (22, 1-60, 50-60)", 14, -60, "muted")
+    text(panel.findBox, "Full character name", 14, -112, "muted")
     panel.query = input(panel.findBox, 14, -64, 240, 150)
     panel.query:SetText("1-60")
     panel.query:SetScript("OnTextChanged", function() refresh() end)
-    button(panel, "Search Who", 264, -64, 106, function()
+    panel.searchWho = button(panel, "Search Who", 264, -64, 112, function()
         local previous = panel.filter
         panel.filter = "New"
         local ok, message = GD:SearchRecruits(panel.query:GetText())
@@ -628,14 +669,14 @@ local function build(frame)
         refresh()
         return ok, message
     end, panel.findBox)
-    button(panel, "Import results", 380, -64, 116, function() return GD:ImportRecruitWho() end, panel.findBox)
+    panel.importResults = button(panel, "Import results", 380, -64, 112, function() return GD:ImportRecruitWho() end, panel.findBox)
     panel.name = input(panel.findBox, 14, -96, 240, 100)
     panel.addName = button(panel, "Add name", 264, -96, 106, function()
         local ok, message, record = GD:AddRecruitCandidate(panel.name:GetText())
         if ok then GD:ShowRecruitSavedCandidates(); panel.selected = key(record.name); panel.name:SetText(""); panel.filter = "All"; refresh() end
         return ok, message
     end, panel.findBox)
-    button(panel, "Saved list", 380, -96, 116, function()
+    panel.savedList = button(panel, "Saved list", 380, -96, 112, function()
         if GD.recruitWhoPending then return false, "Wait for the current Who search to finish." end
         GD:ShowRecruitSavedCandidates()
         refresh()
@@ -643,9 +684,9 @@ local function build(frame)
     end, panel.findBox)
 
     panel.listBox = card(panel.candidatesPage, "Candidates", "Search and select someone to review.")
-    panel.listBox:SetPoint("TOPLEFT", 0, -150)
-    panel.listBox:SetSize(310, 338)
-    panel.filterButton = button(panel, "All  v", 14, -64, 128, function()
+    panel.listBox:SetPoint("TOPLEFT", panel.findBox, "BOTTOMLEFT", 0, -GD.UI.gap)
+    panel.listBox:SetSize(310, 340)
+    panel.filterButton = button(panel, "All", 14, -64, 128, function()
         if panel.filterMenu:IsShown() then panel.filterMenu:Hide()
         else GD:RefreshRecruitmentAppearance(); panel.filterMenu:Show() end
         return true, "Choose a candidate status."
@@ -687,6 +728,7 @@ local function build(frame)
     panel.scroll:HookScript("OnVerticalScroll", closeFilter)
     panel.search = input(panel.listBox, 152, -64, 144, 100)
     panel.search:SetScript("OnTextChanged", function() refresh() end)
+    GD:StyleSearchBox(panel.search, "Find candidate...")
     panel.list = CreateFrame("ScrollFrame", nil, panel.listBox)
     panel.list:SetPoint("TOPLEFT", 12, -102)
     panel.list:SetPoint("BOTTOMRIGHT", -26, 12)
@@ -726,21 +768,21 @@ local function build(frame)
     panel.message = input(panel.whisperBox, 14, -70, 670, 255)
     panel.message:SetPoint("TOPRIGHT", -14, -70)
     panel.adBox = card(panel.messagesPage, "Guild advertisement", "Use {guild} for your guild name. Posting requires a click.")
-    panel.adBox:SetPoint("TOPLEFT", 0, -138)
-    panel.adBox:SetPoint("TOPRIGHT", 0, -138)
+    panel.adBox:SetPoint("TOPLEFT", panel.whisperBox, "BOTTOMLEFT", 0, -GD.UI.gap)
+    panel.adBox:SetPoint("TOPRIGHT", panel.whisperBox, "BOTTOMRIGHT", 0, -GD.UI.gap)
     panel.adBox:SetHeight(160)
     panel.ad = input(panel.adBox, 14, -64, 670, 255)
     panel.ad:SetPoint("TOPRIGHT", -14, -64)
     text(panel.adBox, "Channel #", 14, -110, "muted")
     panel.channel = input(panel.adBox, 90, -104, 52, 3)
     panel.channel:SetText("2")
-    button(panel, "Post ad", 156, -104, 104, function() return GD:PostRecruitAd(panel.channel:GetText()) end, panel.adBox)
+    button(panel, "Post ad", 150, -104, 104, function() return GD:PostRecruitAd(panel.channel:GetText()) end, panel.adBox)
     panel.saveTemplates = button(panel, "Save templates", 0, -104, 140, function() return GD:SaveRecruitTemplates(panel.message:GetText(), panel.ad:GetText()) end, panel.adBox)
     panel.saveTemplates:ClearAllPoints()
     panel.saveTemplates:SetPoint("TOPRIGHT", -14, -104)
     panel.policyBox = card(panel.messagesPage, "Contact limits", "Exclusions and cooldowns survive reloads.")
-    panel.policyBox:SetPoint("TOPLEFT", 0, -312)
-    panel.policyBox:SetPoint("TOPRIGHT", 0, -312)
+    panel.policyBox:SetPoint("TOPLEFT", panel.adBox, "BOTTOMLEFT", 0, -GD.UI.gap)
+    panel.policyBox:SetPoint("TOPRIGHT", panel.adBox, "BOTTOMRIGHT", 0, -GD.UI.gap)
     panel.policyBox:SetHeight(158)
     panel.policy = text(panel.policyBox, "2 seconds between contacts; 24 hours per player per action; 50 actions/day.\nAuto Recruit: saved whisper every 5 seconds to fresh New Who matches.\nSkip: 1 hour. Do Not Contact: until restored. Ads: 5 minutes.\nSave templates before sending. Expanded messages must fit 255 bytes.", 14, -64, "muted")
     panel.policy:SetPoint("TOPRIGHT", -14, -64)
@@ -768,13 +810,40 @@ function GD:LayoutRecruitment()
     local panel = self.frame and self.frame.recruitment
     if not panel then return end
     local width = math.max(1, panel.scroll:GetWidth())
+    local ui = self.UI
     panel.content:SetWidth(width)
-    panel.content:SetHeight(panel.page == "Candidates" and 496 or 480)
+    panel.content:SetHeight(panel.page == "Candidates" and 540 or 480)
     -- Keep the two workspaces distinct with equal gutters and a wider detail card.
     local listWidth = math.max(250, math.floor(width * 0.40))
     panel.listBox:SetWidth(listWidth)
-    panel.search:SetWidth(math.max(72, listWidth - 166))
+    panel.workBox:ClearAllPoints()
+    panel.workBox:SetPoint("TOPLEFT", panel.listBox, "TOPRIGHT", ui.gap, 0)
+    panel.workBox:SetPoint("BOTTOMRIGHT", 0, 8)
+    local workWidth = width - listWidth - ui.gap
+    local actionsWidth = workWidth - ui.cardPadding * 2
+    self:LayoutControlRow(panel.workBox, {panel.whisper, panel.invite}, ui.cardPadding, -144, actionsWidth)
+    self:LayoutControlRow(panel.workBox, {panel.skip, panel.dnc, panel.restore}, ui.cardPadding, -178, actionsWidth)
+    panel.saveNote:SetWidth(96)
+    panel.note:ClearAllPoints()
+    panel.note:SetPoint("TOPLEFT", ui.cardPadding, -286)
+    panel.note:SetPoint("TOPRIGHT", panel.saveNote, "TOPLEFT", -ui.controlGap, 0)
+    local queryWidth = math.max(80, width - ui.cardPadding * 2 - 224 - ui.controlGap * 2)
+    panel.query:SetWidth(queryWidth)
+    panel.query:ClearAllPoints()
+    panel.query:SetPoint("TOPLEFT", ui.cardPadding, -80)
+    panel.name:SetWidth(queryWidth)
+    self:LayoutControlRow(panel.findBox, {panel.searchWho, panel.importResults}, ui.cardPadding + queryWidth + ui.controlGap, -80, 224 + ui.controlGap)
+    self:LayoutControlRow(panel.findBox, {panel.addName, panel.savedList}, ui.cardPadding + queryWidth + ui.controlGap, -132, 224 + ui.controlGap)
+    panel.name:ClearAllPoints()
+    panel.name:SetPoint("TOPLEFT", ui.cardPadding, -132)
+    panel.popout:ClearAllPoints()
+    panel.popout:SetPoint("TOPRIGHT", panel.auto, "TOPLEFT", -ui.controlGap, 0)
+    panel.auto:ClearAllPoints()
+    panel.auto:SetPoint("TOPRIGHT", -ui.padding, -68)
+    self:LayoutControlRow(panel.listBox, {panel.filterButton, panel.search}, ui.cardPadding, -64, listWidth - ui.cardPadding * 2)
     panel.listContent:SetWidth(math.max(1, panel.list:GetWidth() - 2))
+    panel.empty:SetWidth(math.max(1, panel.listContent:GetWidth() - 8))
+    panel.empty:SetWordWrap(true)
     self:StyleScrollFrame(panel.scroll)
     self:StyleScrollFrame(panel.list)
 end
@@ -784,13 +853,16 @@ function GD:RefreshRecruitmentAppearance()
     if not panel then return end
     local colors = self:GetAppearanceColors()
     for _, box in ipairs(panel.cards) do
-        box:SetBackdropColor(unpack(colors.alternate))
-        box:SetBackdropBorderColor(colors.accent[1] * 0.5, colors.accent[2] * 0.5, colors.accent[3] * 0.5, 1)
+        self:StyleSurface(box)
     end
     for _, entry in ipairs(panel.labels) do entry.widget:SetTextColor(unpack(colors[entry.kind])) end
     for _, widget in ipairs(panel.buttons) do self:StyleButton(widget, widget == panel.saveTemplates and "primary" or nil) end
     self:StyleButton(panel.candidatesTab, panel.page == "Candidates" and "primary" or nil)
     self:StyleButton(panel.messagesTab, panel.page == "Messages" and "primary" or nil)
+    self:StyleButton(panel.searchWho, "primary")
+    self:StyleButton(panel.whisper, "primary")
+    self:StyleButton(panel.dnc, "danger")
+    self:StyleDropdown(panel.filterButton)
     self:StyleSurface(panel.filterMenu)
     for index, option in ipairs(panel.filterOptions) do
         self:StyleButton(option, statuses[index] == panel.filter and "primary" or nil)
@@ -807,6 +879,7 @@ function GD:RefreshRecruitment()
     if not allowed() then return end
     local frame, db = self.frame, database()
     local panel = frame.recruitment or build(frame)
+    local listAnchor = self.CaptureListScroll and self:CaptureListScroll(panel.list, panel.displayRecords, 52, function(entry) return entry.id end)
     for _, name in ipairs({ "detailScroll", "detailTitle", "detailMeta", "detailRule", "footer", "detailBody" }) do frame[name]:Hide() end
     panel:Show()
     panel.candidatesPage:SetShown(panel.page == "Candidates")
@@ -815,6 +888,8 @@ function GD:RefreshRecruitment()
     self:RefreshRecruitmentAppearance()
     local owner = self.guildKey .. ":" .. key(self:PlayerName())
     if panel.owner ~= owner then
+        listAnchor = nil
+        panel.list:SetVerticalScroll(0)
         panel.owner, panel.selected, panel.loadedCandidate, panel.filter = owner, nil, nil, "New"
         panel.message:SetText(db.message)
         panel.ad:SetText(db.ad)
@@ -828,9 +903,11 @@ function GD:RefreshRecruitment()
         if not visible then panel.selected = nil end
     end
     panel.summary:SetText(#records .. " shown / " .. total .. " saved | " .. today(db) .. "/" .. DAILY_LIMIT .. " contact actions today | GM / rank 1 only")
-    panel.filterButton:SetText(panel.filter .. "  v")
+    self:LayoutPanelHeader(panel)
+    panel.filterButton:SetText(panel.filter)
     panel.empty:SetShown(#records == 0)
     panel.empty:SetText(empty)
+    self:StyleEmptyState(panel.empty)
     for index, entry in ipairs(records) do
         local row = panel.rows[index]
         if not row then
@@ -865,6 +942,8 @@ function GD:RefreshRecruitment()
     end
     for index = #records + 1, #panel.rows do panel.rows[index]:Hide() end
     panel.listContent:SetHeight(math.max(panel.list:GetHeight(), #records * 52))
+    panel.displayRecords = records
+    if listAnchor then self:RestoreListScroll(panel.list, listAnchor, records, 52, function(entry) return entry.id end) end
     self:StyleScrollFrame(panel.list)
     local record = db.candidates[panel.selected or ""]
     if panel.loadedCandidate ~= panel.selected then
@@ -901,7 +980,11 @@ local function refreshPopoutChoices(panel, records)
     if not menu:IsShown() then return end
     local colors = GD:GetAppearanceColors()
     local count = math.min(6, #records)
+    if menu.anchorId then
+        for index, entry in ipairs(records) do if entry.id == menu.anchorId then menu.offset = index - 1; break end end
+    end
     menu.offset = math.max(0, math.min(menu.offset or 0, #records - count))
+    menu.anchorId = records[menu.offset + 1] and records[menu.offset + 1].id
     menu:SetWidth(panel.candidateButton:GetWidth())
     menu:SetHeight(count * 40 + 28)
     GD:StyleSurface(menu)
@@ -950,14 +1033,12 @@ local function layoutPopout(panel)
     panel.preview:SetHeight(previewHeight)
     place(panel.reply, 12, -(previewTop + previewHeight + 6))
     panel.reply:SetHeight(available - previewHeight - 6)
-    local third = (width - 48) / 3
-    for i, control in ipairs({ panel.whisper, panel.invite, panel.skip }) do
-        place(control, 12 + (i - 1) * (third + 12), -(height - 148), third)
-    end
-    local half = (width - 36) / 2
-    place(panel.dnc, 12, -(height - 114), half)
-    place(panel.restore, 24 + half, -(height - 114), half)
+    GD:LayoutControlRow(panel, {panel.whisper, panel.invite, panel.skip}, GD.UI.gap, -(height - 148), width - GD.UI.gap * 2)
+    GD:LayoutControlRow(panel, {panel.dnc, panel.restore}, GD.UI.gap, -(height - 114), width - GD.UI.gap * 2)
     place(panel.status, 12, -(height - 72), width - 40)
+    panel.actionRule:ClearAllPoints()
+    panel.actionRule:SetPoint("TOPLEFT", 12, -(height - 156))
+    panel.actionRule:SetPoint("TOPRIGHT", -12, -(height - 156))
 end
 
 local function savePopoutGeometry(panel)
@@ -998,7 +1079,13 @@ local function buildPopout()
         panel:StopMovingOrSizing()
         savePopoutGeometry(panel)
     end)
-    panel.title = label(drag, "Recruiting", 12, -12, "GameFontNormal")
+    panel.title = label(drag, "Recruitment", 12, -12, "GameFontNormal")
+    panel.headerRule = panel:CreateTexture(nil, "ARTWORK")
+    panel.headerRule:SetPoint("TOPLEFT", 12, -36)
+    panel.headerRule:SetPoint("TOPRIGHT", -12, -36)
+    panel.headerRule:SetHeight(1)
+    panel.actionRule = panel:CreateTexture(nil, "ARTWORK")
+    panel.actionRule:SetHeight(1)
     panel.close = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
     panel.close:SetPoint("TOPRIGHT", -6, -6)
     panel.close:SetScript("OnClick", function() panel:Hide() end)
@@ -1008,7 +1095,7 @@ local function buildPopout()
     local function action(text, x, y, width, callback, parent)
         local control = CreateFrame("Button", nil, parent or panel, "UIPanelButtonTemplate")
         control:SetPoint("TOPLEFT", x, y)
-        control:SetSize(width, 26)
+        control:SetSize(width, GD.UI.controlHeight)
         control:SetText(text)
         control:SetScript("OnClick", function()
             if not popoutAllowed() or panel.owner ~= popoutOwner() then panel:Hide(); return end
@@ -1045,7 +1132,7 @@ local function buildPopout()
         panel.candidateMenu:Hide()
         GD:RefreshRecruitPopout()
     end)
-    panel.viewButton = action("All saved  v", 12, -94, 244, function()
+    panel.viewButton = action("All saved", 12, -94, 244, function()
         panel.candidateMenu:Hide()
         if panel.viewMenu:IsShown() then panel.viewMenu:Hide() else panel.viewMenu:Show() end
         return true
@@ -1109,7 +1196,7 @@ local function buildPopout()
         if menu:IsShown() then menu:Hide()
         else
             local records = GD:GetRecruitCandidates(panel.filter or "All", "", panel.query:GetText())
-            menu.offset = 0
+            menu.offset, menu.anchorId = 0, nil
             for i, entry in ipairs(records) do
                 if entry.id == panel.selected then menu.offset = math.max(0, i - 3); break end
             end
@@ -1136,6 +1223,7 @@ local function buildPopout()
     menu:Hide()
     menu.rows = {}
     local function wheel(_, delta)
+        menu.anchorId = nil
         menu.offset = (menu.offset or 0) - delta
         GD:RefreshRecruitPopout()
     end
@@ -1254,11 +1342,16 @@ function GD:RefreshRecruitPopoutAppearance()
     self:StyleSurface(panel, "window")
     self:StyleCloseButton(panel.close)
     for _, control in ipairs(panel.buttons) do self:StyleButton(control, control == panel.whisper and "primary" or nil) end
+    self:StyleButton(panel.searchWho, "primary")
+    self:StyleButton(panel.dnc, "danger")
+    self:StyleDropdown(panel.viewButton)
     self:StyleSurface(panel.viewMenu)
     for i, option in ipairs(panel.viewOptions) do self:StyleButton(option, statuses[i] == (panel.filter or "All") and "primary" or nil) end
-    panel.title:SetTextColor(unpack(colors.accent))
+    panel.title:SetTextColor(unpack(colors.text))
+    panel.headerRule:SetColorTexture(colors.border[1], colors.border[2], colors.border[3], 0.8)
+    panel.actionRule:SetColorTexture(colors.border[1], colors.border[2], colors.border[3], 0.8)
     panel.candidateArrow:SetTextColor(unpack(colors.accent))
-    panel.previewLabel:SetTextColor(unpack(colors.accent))
+    panel.previewLabel:SetTextColor(unpack(colors.text))
     panel.queryLabel:SetTextColor(unpack(colors.muted))
     panel.resize.grip:SetVertexColor(unpack(colors.accent))
     local record = candidate(panel.selected)
@@ -1286,7 +1379,7 @@ function GD:RefreshRecruitPopout()
     local record = index and records[index].record
     self:RefreshRecruitPopoutAppearance()
     panel.counter:SetText((index or 0) .. " / " .. #records .. (panel.filter == "Contacted" and " contacts" or "") .. " | " .. today(db) .. "/" .. DAILY_LIMIT .. " today")
-    panel.viewButton:SetText(((panel.filter or "All") == "All" and "All saved" or panel.filter) .. "  v")
+    panel.viewButton:SetText((panel.filter or "All") == "All" and "All saved" or panel.filter)
     local search = currentSearch()
     panel.name:SetText(record and self:Display(record.name)
         or (self.recruitWhoPending and "Waiting for Who results..."

@@ -301,43 +301,19 @@ local function check(parent, text, key, x, y, list, officerOnly)
     local button = CreateFrame("Button", nil, parent)
     button:SetSize(22, 22)
     button:SetPoint("TOPLEFT", x, y)
-    button:SetNormalTexture("Interface/Buttons/WHITE8X8")
-    button:SetPushedTexture("Interface/Buttons/WHITE8X8")
-    button:SetHighlightTexture("Interface/Buttons/WHITE8X8")
-    button:SetDisabledTexture("Interface/Buttons/WHITE8X8")
-    button:GetNormalTexture():SetAllPoints(button)
-    button:GetNormalTexture():SetVertexColor(0.075, 0.09, 0.12, 1)
-    button:GetPushedTexture():SetAllPoints(button)
-    button:GetPushedTexture():SetVertexColor(0.045, 0.06, 0.085, 1)
-    button:GetHighlightTexture():SetAllPoints(button)
-    button:GetHighlightTexture():SetVertexColor(0.22, 0.52, 0.78, 0.20)
-    button:GetDisabledTexture():SetAllPoints(button)
-    button:GetDisabledTexture():SetVertexColor(0.08, 0.09, 0.11, 0.65)
-    button.border = {}
-    for index = 1, 4 do
-        button.border[index] = button:CreateTexture(nil, "OVERLAY")
-        button.border[index]:SetColorTexture(0.16, 0.25, 0.34, 1)
-    end
-    button.border[1]:SetPoint("TOPLEFT"); button.border[1]:SetPoint("TOPRIGHT"); button.border[1]:SetHeight(1)
-    button.border[2]:SetPoint("BOTTOMLEFT"); button.border[2]:SetPoint("BOTTOMRIGHT"); button.border[2]:SetHeight(1)
-    button.border[3]:SetPoint("TOPLEFT"); button.border[3]:SetPoint("BOTTOMLEFT"); button.border[3]:SetWidth(1)
-    button.border[4]:SetPoint("TOPRIGHT"); button.border[4]:SetPoint("BOTTOMRIGHT"); button.border[4]:SetWidth(1)
-    button.mark = button:CreateTexture(nil, "OVERLAY")
-    button.mark:SetTexture("Interface/Buttons/UI-CheckBox-Check")
-    button.mark:SetSize(17, 17)
-    button.mark:SetPoint("CENTER")
-    button.mark:SetVertexColor(0.25, 0.68, 1, 1)
+    GD:StyleCheckbox(button)
     button.text = label(parent, text, x + 26, y - 2, "GameFontNormal", list)
+    button.text.GuildDBPermissionLabel = true
     list[#list + 1] = button
     local function update()
         local enabled = GD:GetSetting(key)
         button.mark:SetShown(enabled)
-        button:GetNormalTexture():SetVertexColor(0.075, 0.09, 0.12, 1)
-        for _, edge in ipairs(button.border) do edge:SetColorTexture(0.16, 0.25, 0.34, 1) end
+        GD:StyleCheckbox(button)
         local permitted = not officerOnly or GD:CanManage()
         if key == "feature:DKP" then permitted = GD:CanConfigureDKP() end
         button:SetEnabled(permitted)
-        button.text:SetTextColor(permitted and 0.88 or 0.38, permitted and 0.84 or 0.40, permitted and 0.73 or 0.45)
+        local colors = GD:GetAppearanceColors()
+        button.text:SetTextColor(unpack(permitted and colors.text or colors.muted))
     end
     button:SetScript("OnClick", function()
         if key == "feature:DKP" and GD:IsDKPEnabled() then
@@ -359,7 +335,7 @@ local function makeButton(parent, text, width, x, y, callback, list)
     local button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
     button.GuildDBPrimary = text == "Re-sync now"
     if GD.StyleButton then GD:StyleButton(button, button.GuildDBPrimary and "primary" or nil) end
-    button:SetSize(width, 26)
+    button:SetSize(width, GD.UI.controlHeight)
     button:SetPoint("TOPLEFT", x, y)
     button:SetText(text)
     button:SetScript("OnClick", callback)
@@ -433,11 +409,11 @@ local function build(parent)
         selectSettingsSection("officer")
     end, list)
     officerTab.GuildDBSettingsTab = true
-    pvpTab = makeButton(parent, "PvP", 64, 302, -8, function()
+    pvpTab = makeButton(parent, "PvP", 64, 304, -8, function()
         selectSettingsSection("pvp")
     end, list)
     pvpTab.GuildDBSettingsTab = true
-    gmTab = makeButton(parent, "GM", 64, 374, -8, function()
+    gmTab = makeButton(parent, "GM", 64, 376, -8, function()
         selectSettingsSection("gm")
     end, list)
     gmTab.GuildDBSettingsTab = true
@@ -487,7 +463,8 @@ local function build(parent)
         local names = { "Class color", "Blue", "Violet", "Teal", "Coral", "Amber", "Rose" }
         local className
         if UnitClass then local name = UnitClass("player"); className = name end
-        accentText:SetText((index == 1 and ("Class color (" .. (className or "Class") .. ")") or names[index] or names[1]) .. "  v")
+        accentText:SetText(index == 1 and ("Class color (" .. (className or "Class") .. ")") or names[index] or names[1])
+        GD:StyleDropdown(accentText)
         accentSwatch:SetColorTexture(color[1], color[2], color[3], 1)
     end
     label(appearancePanel, "Theme", 280, -14, "GameFontNormal", list)
@@ -503,7 +480,8 @@ local function build(parent)
     local function updateTheme()
         local index = GD:GetSetting("uiTheme") or 1
         local theme = themeChoices[index] or themeChoices[1]
-        themeText:SetText((theme and theme.name or "Midnight") .. "  v")
+        themeText:SetText(theme and theme.name or "Midnight")
+        GD:StyleDropdown(themeText)
         if theme then themeSwatch:SetColorTexture(theme.panel[1], theme.panel[2], theme.panel[3], 1) end
     end
     GD.RefreshSettingsAppearance = function()
@@ -516,10 +494,10 @@ local function build(parent)
         GD:StyleButton(gmTab, GD.settingsSection == "gm" and "primary" or nil)
         for _, item in ipairs(list) do
             if item.mark and item.mark.SetVertexColor then
-                local color = choices[GD:GetSetting("accentColor") or 1] or choices[1]
-                item.mark:SetVertexColor(color[1], color[2], color[3], 1)
-            end
-            if item.GetObjectType and item:GetObjectType() == "Button" and not item.GuildDBSettingsTab and GD.StyleButton then
+                GD:StyleCheckbox(item)
+            elseif item.GetObjectType and item:GetObjectType() == "FontString" and not item.GuildDBPermissionLabel then
+                item:SetTextColor(unpack(GD:GetAppearanceColors().text))
+            elseif item.GetObjectType and item:GetObjectType() == "Button" and not item.GuildDBSettingsTab and GD.StyleButton then
                 GD:StyleButton(item, (item.GuildDBPrimary or item.GuildDBAccent) and "primary" or nil)
             end
         end

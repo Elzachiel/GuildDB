@@ -19,7 +19,7 @@ local function label(parent, font, x, y)
 end
 local function button(parent, text, width, callback)
     local control = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-    control:SetSize(width or 100, 26); control:SetText(text); GD:StyleButton(control)
+    control:SetSize(width or 100, GD.UI.controlHeight); control:SetText(text); GD:StyleButton(control)
     control:SetScript("OnClick", callback)
     return control
 end
@@ -97,6 +97,8 @@ function GD:CreateDKPItemPreview(parent, item, fallback, showPrice)
     local preview = CreateFrame("Button", nil, parent, "BackdropTemplate")
     preview:SetSize(370, 46)
     preview:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
+    preview:SetHighlightTexture("Interface/Buttons/WHITE8X8")
+    preview:GetHighlightTexture():SetAllPoints(preview)
     preview.icon = preview:CreateTexture(nil, "ARTWORK"); preview.icon:SetSize(34, 34); preview.icon:SetPoint("LEFT", 6, 0)
     preview.name = label(preview, "GameFontNormal", 48, -7); preview.name:SetPoint("TOPRIGHT", -8, -7); preview.name:SetHeight(18)
     preview.rarity = label(preview, "GameFontHighlightSmall", 48, -27)
@@ -107,6 +109,8 @@ function GD:CreateDKPItemPreview(parent, item, fallback, showPrice)
         preview.rarity:SetText(info.rarity .. (showPrice and (price and (" | Guild minimum: " .. price .. " DKP") or " | Guild price unavailable") or ""))
         preview.rarity:SetTextColor(info.r, info.g, info.b); preview.icon:SetTexture(info.icon)
         preview:SetBackdropColor(unpack(GD:GetAppearanceColors().panel)); preview:SetBackdropBorderColor(info.r, info.g, info.b, 1)
+        local accent = GD:GetAppearanceColors().accent
+        preview:GetHighlightTexture():SetVertexColor(accent[1], accent[2], accent[3], 0.10)
     end
     itemTooltip(preview, function() return preview.link end)
     preview:SetScript("OnUpdate", function(self, elapsed)
@@ -146,7 +150,7 @@ local function listWindow(title)
     w:SetClampedToScreen(true); w:SetMovable(true); w:EnableMouse(true); w:RegisterForDrag("LeftButton")
     w:SetScript("OnDragStart", function(s) s:StartMoving() end)
     w:SetScript("OnDragStop", function(s) s:StopMovingOrSizing() end)
-    w:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Tooltips/UI-Tooltip-Border", edgeSize = 14 })
+    w:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
     w.title = label(w, "GameFontNormalLarge", 16, -16); w.title:SetText(title)
     w.description = label(w, nil, 16, -46); w.description:SetWidth(580); w.description:SetHeight(50)
     w.scroll = CreateFrame("ScrollFrame", nil, w, "UIPanelScrollFrameTemplate")
@@ -157,8 +161,8 @@ local function listWindow(title)
 end
 local function styleList(w)
     local c = GD:GetAppearanceColors()
-    w:SetBackdropColor(c.panel[1], c.panel[2], c.panel[3], 1); w:SetBackdropBorderColor(unpack(c.accent))
-    w.title:SetTextColor(unpack(c.accent)); w.description:SetTextColor(unpack(c.muted))
+    GD:StyleSurface(w, "window")
+    w.title:SetTextColor(unpack(c.text)); w.description:SetTextColor(unpack(c.muted))
     GD:StyleButton(w.close); GD:StyleScrollFrame(w.scroll)
     return c
 end
@@ -207,6 +211,7 @@ function GD:ShowDKPAuctionQueue()
     end
     for index = #queue + 1, #w.rows do w.rows[index]:Hide() end
     w.empty:SetText("Your queue is empty. Add an item to prepare the next drop."); w.empty:SetTextColor(unpack(colors.text)); w.empty:SetShown(#queue == 0)
+    self:StyleEmptyState(w.empty)
     w.start:SetEnabled(#queue > 0 and not self:GetDKPActiveAuction()); self:StyleButton(w.start); self:StyleButton(w.add); w:Show()
 end
 
@@ -320,15 +325,15 @@ local function liveWindow(name, title, width, height)
     frame:SetMovable(true); frame:EnableMouse(true); frame:RegisterForDrag("LeftButton")
     frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
     frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-    frame:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Tooltips/UI-Tooltip-Border", edgeSize = 14 })
+    frame:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
     frame.title = label(frame, "GameFontNormalLarge", 16, -16); frame.title:SetText(title)
     frame.close = button(frame, "Close", 90, function() frame:Hide() end); frame.close:SetPoint("BOTTOMRIGHT", -16, 14)
     return frame
 end
 local function styleLiveWindow(frame)
     local colors = GD:GetAppearanceColors()
-    frame:SetBackdropColor(colors.panel[1], colors.panel[2], colors.panel[3], 1)
-    frame:SetBackdropBorderColor(unpack(colors.accent)); frame.title:SetTextColor(unpack(colors.accent))
+    GD:StyleSurface(frame, "window")
+    frame.title:SetTextColor(unpack(colors.text))
     GD:StyleButton(frame.close)
 end
 function GD:ResetDKPWindowPositions()
@@ -478,7 +483,7 @@ function GD:ShowDKPRaidSummary(raidID)
         window:SetFrameStrata("FULLSCREEN_DIALOG"); window:SetFrameLevel(100); window:SetClampedToScreen(true)
         window:SetMovable(true); window:EnableMouse(true); window:RegisterForDrag("LeftButton")
         window:SetScript("OnDragStart", function(self) self:StartMoving() end); window:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-        window:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Tooltips/UI-Tooltip-Border", edgeSize = 14 })
+        window:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
         window.title = label(window, "GameFontNormalLarge", 16, -16)
         window.metrics = label(window, "GameFontHighlight", 16, -44); window.metrics:SetWidth(520); window.metrics:SetHeight(40)
         window.scroll = CreateFrame("ScrollFrame", nil, window, "UIPanelScrollFrameTemplate")
@@ -496,8 +501,8 @@ function GD:ShowDKPRaidSummary(raidID)
     window.raid, window.bucket = summary.raid, self:GetDKPBucket()
     window.lootVisible = self:CanConfigureDKP()
     local colors = self:GetAppearanceColors()
-    window:SetBackdropColor(colors.panel[1], colors.panel[2], colors.panel[3], 1); window:SetBackdropBorderColor(unpack(colors.accent))
-    window.title:SetText(summary.raid.data.label); window.title:SetTextColor(unpack(colors.accent))
+    self:StyleSurface(window, "window")
+    window.title:SetText(summary.raid.data.label); window.title:SetTextColor(unpack(colors.text))
     window.metrics:SetText(#summary.attendees .. " attendees  |  " .. #summary.bosses .. " bosses  |  " .. summary.earned .. " DKP earned\n" .. (window.lootVisible and (#summary.loot .. " loot awards  |  ") or "") .. summary.checkpoints .. " attendance checkpoints")
     local recap = self:GetDKPPersonalRaidRecap(raidID)
     local lines = { "YOUR RAID RECAP", "You earned " .. recap.earned .. " DKP, spent " .. recap.spent .. " DKP, and won " .. #recap.loot .. " item(s)." }
@@ -655,7 +660,7 @@ function GD:ShowDKPEntry(record)
     local summary = self:DKPCharacterText(record.member) .. "  " .. (record.amount > 0 and "+" or "") .. record.amount .. " DKP\n"
         .. date("%b %d, %Y %I:%M %p", record.ts) .. " - " .. self:DKPCharacterText(record.by) .. "\n" .. self:Display(record.reason)
         .. (record.spec and ("\nSpec: " .. record.spec) or "") .. (reversed and "\nREVERSED - original entry retained." or "")
-    if self:CanConfigureDKP() and not record.reverses and not reversed and record.amount ~= 0 then
+    if self:CanAdjustDKP() and not record.reverses and not reversed and record.amount ~= 0 then
         self.ShowInputForm("DKP Entry", {
             { label = "History", value = summary, readOnly = true, multiline = true, max = 1500 },
             { label = "Reason if reversing this entry", value = "", max = 160 },
@@ -695,7 +700,7 @@ function GD:ShowDKPReset()
     return true
 end
 function GD:ShowDKPRestore()
-    if not self:CanConfigureDKP() then return end
+    if not self:CanAdjustDKP() then return end
     self.ShowInputForm("Restore DKP Backup", {
         { label = "Paste a backup from this guild; records will be merged", value = "", multiline = true, max = 2000000 },
     }, ownedBucket(function(values)
@@ -882,7 +887,7 @@ local function buildPopup()
         GD:SetSetting("dkpAuctionWidth", frame:GetWidth()); GD:SetSetting("dkpAuctionHeight", frame:GetHeight())
         GD:RefreshDKPAuctionPopup()
     end)
-    frame:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Tooltips/UI-Tooltip-Border", edgeSize = 14, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
+    frame:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
     frame.title = label(frame, "GameFontNormalLarge", 16, -16)
     frame.title:SetText("DKP Auction")
     frame.close = button(frame, "X", 28, function()
@@ -1065,8 +1070,8 @@ function GD:RefreshDKPAuctionPopup()
         popup.quickOffset = 0; popup.bidScroll:SetVerticalScroll(0)
     end
     if popup.bidRevision ~= a.revision then popup.bidRevision = a.revision; popup.quickOffset = 0 end
-    popup:SetBackdropColor(colors.panel[1], colors.panel[2], colors.panel[3], 1); popup:SetBackdropBorderColor(unpack(colors.accent))
-    popup.title:SetTextColor(unpack(colors.accent))
+    self:StyleSurface(popup, "window")
+    popup.title:SetTextColor(unpack(colors.text))
     popup.title:SetText(self:IsDKPSoloTesting() and "SOLO TEST - DKP Auction" or "DKP Auction")
     local itemInfo = self:GetDKPItemAppearance(a.item, a.label)
     popup.item:SetText(itemInfo.name); popup.icon:SetTexture(itemInfo.icon)
@@ -1074,7 +1079,7 @@ function GD:RefreshDKPAuctionPopup()
     local status = self:GetDKPAuctionStatus(r)
     popup.status:SetText("Minimum " .. a.minimum .. " | Increase " .. a.increment .. " | Host: " .. self:DKPCharacterText(a.owner))
     updateTimer(popup.timer, r)
-    popup.leaderCard:SetBackdropColor(unpack(colors.alternate)); popup.leaderCard:SetBackdropBorderColor(unpack(colors.accent))
+    self:StyleSurface(popup.leaderCard)
     popup.leader:SetText(a.status == "AWARDED" and ("Winner: " .. self:DKPCharacterText(a.winner) .. " - " .. a.cost .. " DKP (" .. a.spec .. ")")
         or (leading and ("Leading: " .. self:DKPCharacterText(leading.member) .. " - " .. leading.amount .. " DKP (" .. leading.spec .. ")") or "No bids yet."))
     local available = self:GetDKPAvailable(self:PlayerName(), r.id)
@@ -1155,8 +1160,8 @@ function GD:RefreshDKPAuctionPopup()
     local showOfficer = host and live
     popup.officerControls:SetShown(showOfficer)
     popup.officerTitle:SetShown(showOfficer)
-    popup.officerControls:SetBackdropColor(unpack(colors.alternate)); popup.officerControls:SetBackdropBorderColor(unpack(colors.muted))
-    popup.officerTitle:SetTextColor(unpack(colors.accent))
+    self:StyleSurface(popup.officerControls)
+    popup.officerTitle:SetTextColor(unpack(colors.text))
     popup.stop:SetShown(host and status == "OPEN"); popup.award:SetShown(host and status == "REVIEW")
     popup.cancel:SetShown(host and live); popup.remove:SetShown(host and live)
     popup.stop:SetEnabled(showOfficer and status == "OPEN")
@@ -1167,7 +1172,9 @@ function GD:RefreshDKPAuctionPopup()
     popup.withdraw:ClearAllPoints(); popup.withdraw:SetPoint("BOTTOMLEFT", 16, showOfficer and 86 or 12)
     popup.bidScroll:ClearAllPoints(); popup.bidScroll:SetPoint("TOPLEFT", 16, -334); popup.bidScroll:SetPoint("BOTTOMRIGHT", -36, showOfficer and 154 or 80)
     popup.feedback:ClearAllPoints(); popup.feedback:SetPoint("BOTTOMLEFT", 16, showOfficer and 118 or 46); popup.feedback:SetPoint("BOTTOMRIGHT", -16, showOfficer and 118 or 46); popup.feedback:SetHeight(28)
+    popup.item.GuildDBTextColor = { itemInfo.r, itemInfo.g, itemInfo.b }
     for _, control in ipairs({ popup.close, popup.item, popup.spec, popup.bid, popup.withdraw, popup.stop, popup.award, popup.cancel, popup.remove, popup.minus, popup.plus, popup.allIn }) do self:StyleButton(control) end
+    self:StyleCloseButton(popup.close)
     self:StyleButton(popup.quick, "primary")
     popup.item:GetFontString():SetTextColor(itemInfo.r, itemInfo.g, itemInfo.b)
     for _, text in ipairs({ popup.status, popup.available, popup.feedback, popup.bidderColumns, popup.specHeader, popup.amountHeader }) do text:SetTextColor(unpack(colors.text)) end
@@ -1212,8 +1219,8 @@ function GD:RefreshDKPPersonalCard(panel)
     end
     if not visible then return end
     local colors, summary = self:GetAppearanceColors(), self:GetDKPPersonalSummary()
-    card:SetBackdropColor(unpack(colors.alternate)); card:SetBackdropBorderColor(unpack(colors.accent))
-    card.title:SetText("Your DKP | " .. self:DKPCharacterText(self:PlayerName())); card.title:SetTextColor(unpack(colors.accent))
+    self:StyleSurface(card)
+    card.title:SetText("Your DKP | " .. self:DKPCharacterText(self:PlayerName())); card.title:SetTextColor(unpack(colors.text))
     local width = math.max(1, (panel:GetWidth() - 56) / 3)
     local values = { summary.balance, summary.earned, summary.spent }
     for index, value in ipairs(values) do
@@ -1239,8 +1246,8 @@ local function buildWorkspace(panel)
             panel.historyMode = view == "History"; panel.search:SetText(""); GD:RefreshDKP()
         end
         local control = view == "History" and panel.history or button(panel, section, 76, selectView)
-        control:SetSize(76, 26); control:ClearAllPoints(); control:SetScript("OnClick", selectView)
-        control:SetPoint("TOPLEFT", 16 + (index - 1) * 80, -130)
+        control:SetSize(76, GD.UI.controlHeight); control:ClearAllPoints(); control:SetScript("OnClick", selectView)
+        control:SetPoint("TOPLEFT", GD.UI.padding + (index - 1) * (76 + GD.UI.controlGap), -130)
         panel.navigation[section] = control
     end
     local area = CreateFrame("Frame", nil, panel)
@@ -1316,10 +1323,10 @@ function GD:RefreshDKPWorkspace(panel)
     panel.nameHeader:Hide(); panel.pointsHeader:Hide(); panel.scroll:Hide(); area:Show()
     local colors, query, rows, actions = self:GetAppearanceColors(), key(panel.search:GetText()), {}, {}
     local officer, section = self:CanConfigureDKP(), panel.section
+    if section == "Raids" then officer = self:CanAdjustDKP() end
     local officerLoot = section == "Officer" and panel.officerView ~= "Adjustments"
     if section == "Officer" then
         actions = {
-            { "Starting DKP", function() self:ShowDKPStartingGrantForm() end },
             { "Adjustments", function()
                 if not self:CanConfigureDKP() then return end
                 panel.officerView = "Adjustments"
@@ -1332,6 +1339,7 @@ function GD:RefreshDKPWorkspace(panel)
             end },
             { "Master Loot", function() self:ShowDKPMasterLootSettings() end },
         }
+        if self:CanAdjustDKP() then table.insert(actions, 1, { "Starting DKP", function() self:ShowDKPStartingGrantForm() end }) end
         if self.CanResetDKP and self:CanResetDKP() then actions[#actions + 1] = { "Reset All DKP", function() self:ShowDKPReset() end } end
     end
     area.live:Hide(); area.nextItem:Hide(); area.description:Show()
@@ -1349,7 +1357,7 @@ function GD:RefreshDKPWorkspace(panel)
         if active then
             local leader, bids = self:GetDKPAuctionLeader(active)
             area.description:Hide(); area.live:Show(); area.live.auctionID = active.id
-            area.live:SetBackdropColor(unpack(colors.panel)); area.live:SetBackdropBorderColor(unpack(colors.accent))
+            self:StyleSurface(area.live)
             local itemInfo = self:GetDKPItemAppearance(active.data.item, active.data.label)
             area.live.title:SetText(itemInfo.name .. " - " .. #bids .. " bidder(s)")
             area.live.title:SetTextColor(itemInfo.r, itemInfo.g, itemInfo.b)
@@ -1548,6 +1556,7 @@ function GD:RefreshDKPWorkspace(panel)
         or section == "Officer" and ((officerLoot and panel.deliveryFilter or panel.adjustmentFilter) or "All") ~= "All" and "No entries in this category. Select All to see the full history."
         or emptyText[section] or "No entries yet.")
     area.empty:SetShown(#rows == 0)
+    self:StyleEmptyState(area.empty)
     self:StyleScrollFrame(area.scroll)
     panel.footer:SetText(self:IsDKPSoloTesting() and "SOLO TEST: temporary data, no guild sync. /gd dkptest exits."
         or section == "Officer" and "Loot purchases, delivery and corrections are managed by officers and the GM." or "Every character has its own DKP balance. Items are distributed by the loot master.")

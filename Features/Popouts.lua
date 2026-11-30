@@ -1,10 +1,53 @@
 -- Compact, queued screen notifications for PvP rewards and GuildDB news.
 local _, GD = ...
 
-local WIDTH, HEIGHT = 340, 68
+local WIDTH, HEIGHT = 360, 76
 local DEFAULT_DURATION, FADE_DURATION, MAX_QUEUE = 6, 0.7, 6
 local queue, toast = {}, nil
 local pvpPopup
+
+function GD:RefreshPopoutAppearance()
+    local colors = self:GetAppearanceColors()
+    for _, window in pairs({ news = toast, pvp = pvpPopup }) do
+        self:StyleSurface(window, "window")
+        window.accent:SetColorTexture(unpack(colors.accent))
+        window.title:SetTextColor(unpack(colors.text))
+        window.body:SetTextColor(unpack(colors.muted))
+        if window.close then self:StyleCloseButton(window.close) end
+        if window.timer then window.timer:SetColorTexture(colors.accent[1], colors.accent[2], colors.accent[3], 0.7) end
+    end
+    if pvpPopup then
+        pvpPopup:ClearAllPoints()
+        if toast and toast:IsShown() then pvpPopup:SetPoint("TOP", toast, "BOTTOM", 0, -12)
+        else pvpPopup:SetPoint("TOP", UIParent, "TOP", 0, -140 - HEIGHT - 12) end
+    end
+end
+
+local function polishNotification(window, dismiss)
+    window:SetWidth(WIDTH)
+    window.accent:ClearAllPoints()
+    window.accent:SetPoint("TOPLEFT", 0, -1)
+    window.accent:SetPoint("BOTTOMLEFT", 0, 1)
+    window.accent:SetWidth(3)
+    window.icon:ClearAllPoints()
+    window.icon:SetPoint("TOPLEFT", 16, -16)
+    window.icon:SetSize(36, 36)
+    window.title:ClearAllPoints()
+    window.title:SetPoint("TOPLEFT", 64, -14)
+    window.title:SetPoint("TOPRIGHT", -38, -14)
+    window.body:ClearAllPoints()
+    window.body:SetPoint("TOPLEFT", window.title, "BOTTOMLEFT", 0, -6)
+    window.body:SetPoint("RIGHT", -16, 0)
+    window.body:SetWordWrap(true)
+    window.body:SetSpacing(2)
+    window.close = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
+    GD:StyleCloseButton(window.close)
+    window.close:SetPoint("TOPRIGHT", -8, -8)
+    window.close:SetScript("OnClick", dismiss)
+    window.timer = window:CreateTexture(nil, "ARTWORK")
+    window.timer:SetPoint("BOTTOMLEFT", 16, 7)
+    window.timer:SetSize(WIDTH - 32, 2)
+end
 
 local function fitTextHeight(frame, minimum, topPadding, gap, bottomPadding)
     local titleHeight = frame.title:GetStringHeight() or 18
@@ -23,7 +66,7 @@ local function nextToast()
         toast:SetFrameStrata("FULLSCREEN_DIALOG")
         toast:SetClampedToScreen(true)
         toast:EnableMouse(true)
-        toast:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background", edgeFile = "Interface/Tooltips/UI-Tooltip-Border", tile = true, tileSize = 16, edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+        toast:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
         toast:SetBackdropColor(0.025, 0.032, 0.043, 0.99)
         toast:SetBackdropBorderColor(0.20, 0.62, 0.98, 0.9)
 
@@ -51,6 +94,7 @@ local function nextToast()
         toast.body:SetWordWrap(true)
         toast.body:SetTextColor(0.78, 0.84, 0.9)
         toast:Hide()
+        polishNotification(toast, function() toast:Hide(); nextToast() end)
 
         toast:SetScript("OnMouseUp", function(self)
             local callback = self.onClick
@@ -61,6 +105,7 @@ local function nextToast()
         toast:SetScript("OnUpdate", function(self, elapsed)
             self.elapsed = (self.elapsed or 0) + elapsed
             local duration = self.duration or DEFAULT_DURATION
+            self.timer:SetWidth(math.max(1, (WIDTH - 32) * math.max(0, 1 - self.elapsed / duration)))
             if self.elapsed > duration then
                 local alpha = math.max(0, 1 - (self.elapsed - duration) / FADE_DURATION)
                 self:SetAlpha(alpha)
@@ -88,15 +133,17 @@ local function nextToast()
         toast.body:SetFontObject("GameFontHighlight")
         toast.body:SetTextColor(0.78, 0.84, 0.9)
     end
-    fitTextHeight(toast, HEIGHT, 10, 4, 10)
+    fitTextHeight(toast, HEIGHT, 14, 6, 20)
     if toast.icon:SetTexture(item.icon or "Interface/Icons/INV_Misc_Note_01") == false then
         toast.icon:SetTexture("Interface/Icons/INV_Misc_Note_01")
     end
     toast.duration = math.max(2, tonumber(item.duration) or DEFAULT_DURATION)
     toast.elapsed = 0
+    toast.timer:SetWidth(WIDTH - 32)
     toast.onClick = item.onClick
     toast:SetAlpha(1)
     toast:Show()
+    GD:RefreshPopoutAppearance()
 end
 
 function GD:ShowPopout(category, title, message, icon, onClick, duration, largeText)
@@ -125,7 +172,7 @@ function GD:ShowPvPPopup(points, victim, level, totalPoints)
         pvpPopup:SetSize(350, 78)
         pvpPopup:SetFrameStrata("FULLSCREEN_DIALOG")
         pvpPopup:SetClampedToScreen(true)
-        pvpPopup:SetBackdrop({ bgFile = "Interface/Tooltips/UI-Tooltip-Background", edgeFile = "Interface/Tooltips/UI-Tooltip-Border", tile = true, tileSize = 16, edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+        pvpPopup:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
         pvpPopup:SetBackdropColor(0.025, 0.032, 0.043, 0.99)
         pvpPopup:SetBackdropBorderColor(0.20, 0.62, 0.98, 0.9)
         pvpPopup.accent = pvpPopup:CreateTexture(nil, "ARTWORK")
@@ -148,13 +195,15 @@ function GD:ShowPvPPopup(points, victim, level, totalPoints)
         pvpPopup.body:SetPoint("RIGHT", -12, 0)
         pvpPopup.body:SetJustifyH("LEFT")
         pvpPopup.body:SetTextColor(0.78, 0.84, 0.9)
+        polishNotification(pvpPopup, function() pvpPopup:Hide(); pvpPopup.sum, pvpPopup.count = 0, 0 end)
         pvpPopup:SetScript("OnUpdate", function(self, elapsed)
             self.left = (self.left or 0) - elapsed
+            self.timer:SetWidth(math.max(1, (WIDTH - 32) * math.max(0, self.left / DEFAULT_DURATION)))
             if self.left <= 0 then
                 self:Hide()
                 self.sum, self.count = 0, 0
-            elseif self.left < 0.8 then
-                self:SetAlpha(self.left / 0.8)
+            elseif self.left < FADE_DURATION then
+                self:SetAlpha(self.left / FADE_DURATION)
             end
         end)
         pvpPopup:Hide()
@@ -166,11 +215,13 @@ function GD:ShowPvPPopup(points, victim, level, totalPoints)
     pvpPopup.title:SetText("+" .. pvpPopup.count .. (pvpPopup.count == 1 and " PvP kill" or " PvP kills"))
     local levelText = tonumber(level) and tonumber(level) > 0 and tostring(level) or "?"
     pvpPopup.body:SetText(tostring(victim or "Unknown") .. " · lvl " .. levelText .. " · " .. tostring(totalPoints or 0) .. " total kills")
-    pvpPopup.left = 3
-    fitTextHeight(pvpPopup, 78, 11, 4, 10)
+    pvpPopup.left = DEFAULT_DURATION
+    pvpPopup.timer:SetWidth(WIDTH - 32)
+    fitTextHeight(pvpPopup, HEIGHT, 14, 6, 20)
     pvpPopup:ClearAllPoints()
-    pvpPopup:SetPoint("TOP", UIParent, "TOP", 0, -216)
+    pvpPopup:SetPoint("TOP", UIParent, "TOP", 0, -140 - ((toast and toast:IsShown()) and toast:GetHeight() or HEIGHT) - 12)
     pvpPopup:SetAlpha(1)
+    self:RefreshPopoutAppearance()
     pvpPopup:Show()
 end
 
@@ -181,7 +232,7 @@ local professionIconPatterns = {
     { "alchemy", "Interface/Icons/Trade_Alchemy" },
     { "leatherworking", "Interface/Icons/Trade_LeatherWorking" },
     { "tailor", "Interface/Icons/Trade_Tailoring" },
-    { "herbal", "Interface/Icons/Spell_Nature_NatureTouch" },
+    { "herbal", "Interface/Icons/Trade_Herbalism" },
     { "mining", "Interface/Icons/Trade_Mining" },
     { "skinning", "Interface/Icons/INV_Misc_Pelt_Wolf_01" },
     { "enchant", "Interface/Icons/Trade_Engraving" },
