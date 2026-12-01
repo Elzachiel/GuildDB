@@ -429,6 +429,7 @@ local function buildHome(frame)
         }, function(values) return GD:SetHomeMOTD(values[1], true) end, "Save", nil,
             function(values) return GD:HomeMOTDMacro(values[1]) end)
     end)
+    home.edit.GuildDBTextOnly = true
     home.edit:SetPoint("TOPRIGHT", -GD.UI.cardPadding, -GD.UI.cardPadding)
     home.newPost = button(home.posts, "New post", 86, function() announcementForm() end)
     home.newPost:SetPoint("TOPRIGHT", -GD.UI.cardPadding, -GD.UI.cardPadding)

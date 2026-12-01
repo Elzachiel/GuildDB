@@ -3,7 +3,7 @@ local _, GD = ...
 GD:RegisterBucket("profiles", function() return {} end)
 GD.profileCache = GD.profileCache or {}
 
-local dpsClasses = { HUNTER = "Hunter", ROGUE = "Rogue", MAGE = "Mage" }
+local dpsClasses = { HUNTER = "Hunter", ROGUE = "Rogue", MAGE = "Mage", WARLOCK = "Warlock" }
 function GD:GetRosterRole(member, profile)
     local role = profile and type(profile.role) == "string" and profile.role:match("^%s*(.-)%s*$")
     if role and role ~= "" then return role end

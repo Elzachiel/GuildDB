@@ -252,7 +252,18 @@ function GD:GetProfessionIcon(profession)
 end
 local function milestoneToast(kind, value, author, profession, isTest)
     if kind == "L" then
-        GD:ShowPopout(isTest and "Level milestone test" or "Level milestone", isTest and "Level " .. value .. " test" or "Level " .. value .. " reached!", isTest and ("GuildDB test popup for " .. author .. ".") or (author .. " reached level " .. value .. "."), "Interface/Icons/Achievement_Level_" .. value, nil, 8, true)
+        local message = isTest and ("GuildDB test popup for " .. author .. ".") or (author .. " reached level " .. value .. ".")
+        local share
+        if not isTest and author == GD:PlayerName() and GD:GetSetting("levelGuildChat")
+            and IsInGuild and IsInGuild() and type(ChatFrame_OpenChat) == "function" then
+            message = message .. "\nClick to prepare a guild-chat ding. Press Enter to send."
+            share = function()
+                if IsInGuild and IsInGuild() then
+                    ChatFrame_OpenChat("/g Ding! " .. author .. " hit level " .. value .. "!")
+                end
+            end
+        end
+        GD:ShowPopout(isTest and "Level milestone test" or "Level milestone", isTest and "Level " .. value .. " test" or "Level " .. value .. " reached!", message, "Interface/Icons/Achievement_Level_" .. value, share, 8, true)
     elseif kind == "P" then
         GD:ShowPopout(isTest and "Profession milestone test" or "Profession milestone", isTest and (profession .. " " .. value .. " test") or (profession .. " " .. value .. "!"), isTest and ("GuildDB test popup for " .. author .. ".") or (author .. " reached " .. value .. " in " .. profession .. "."), GD:GetProfessionIcon(profession), nil, 8, true)
     end
@@ -346,9 +357,6 @@ GD:RegisterEventHandler("PLAYER_LEVEL_UP", function(_, newLevel)
     if not level or level < 2 or level > 60 or level ~= math.floor(level) then return end
     if not levelMilestones[level] then return end
     broadcastMilestone("L", level)
-    if GD:GetSetting("levelGuildChat") and IsInGuild and IsInGuild() and SendChatMessage then
-        SendChatMessage("Ding! " .. (UnitName and UnitName("player") or "A guild member") .. " hit level " .. level .. "!", "GUILD")
-    end
 end)
 
 local professionMilestones = { 150, 225, 300 }

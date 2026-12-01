@@ -591,6 +591,14 @@ function GD:StyleButton(button, variant)
         if button.GuildDBTextColor then text:SetTextColor(unpack(button.GuildDBTextColor)) end
         local caption = button:GetText() or ""
         local icon = actionIcons[caption] or actionIcons[caption:match("^(%a+)")]
+        if button.GuildDBTextOnly then
+            icon = nil
+            text:ClearAllPoints()
+            text:SetPoint("CENTER")
+            text:SetWidth(math.max(1, button:GetWidth() - 16))
+            text:SetJustifyH("CENTER")
+            text:SetJustifyV("MIDDLE")
+        end
         if icon and text:GetStringWidth() > math.max(1, button:GetWidth() - 28) then icon = nil end
         if icon then
             if not button.GuildDBActionIcon then
