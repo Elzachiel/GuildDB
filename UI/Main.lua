@@ -3545,7 +3545,9 @@ end
 
 function GD:RefreshUI()
     local frame = self.frame
-    if not frame then return end
+    if not frame or self.uiRefreshing then return end
+    local recruitmentStarted = self.GetRecruitPerformanceClock and self:GetRecruitPerformanceClock()
+    self.uiRefreshing = true
     local positions = self:CaptureScrollPositions()
     local rosterAnchor = frame.activeTab == "Roster" and self.activeTab == "Roster"
         and self:CaptureListScroll(frame.listScroll, frame.rosterDisplay, 35, function(member) return member.name end, 4)
@@ -3557,6 +3559,8 @@ function GD:RefreshUI()
         if pvpAnchor then self:RestoreListScroll(frame.detailScroll, pvpAnchor, frame.pvpDisplay, 36, function(score) return score.name end, 4) end
     end
     self:RestoreScrollPositions(positions)
+    self.uiRefreshing = nil
+    if self.RecordRecruitPerformanceDuration then self:RecordRecruitPerformanceDuration("ui", recruitmentStarted) end
     if not ok then error(err, 0) end
 end
 

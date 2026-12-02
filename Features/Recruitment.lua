@@ -7,6 +7,52 @@ local WHO_FRESH_SECONDS = 120
 local AUTO_WHISPER_DELAY = 5
 -- Runtime-only sightings: saved records must never imply online presence after reload.
 local sightings = setmetatable({}, { __mode = "k" })
+local performance
+local performanceSampler
+function GD:GetRecruitPerformanceClock()
+    if performance and debugprofilestop then return debugprofilestop() end
+end
+function GD:RecordRecruitPerformanceDuration(name, started)
+    if not performance or not started or not debugprofilestop then return end
+    local duration = math.max(0, debugprofilestop() - started)
+    performance[name .. "Ms"] = (performance[name .. "Ms"] or 0) + duration
+    performance[name .. "Max"] = math.max(performance[name .. "Max"] or 0, duration)
+end
+local function countWork(name)
+    if performance then performance[name] = (performance[name] or 0) + 1 end
+end
+GD:RegisterCommand("recruitperf", function(rest)
+    if rest == "start" then
+        performance = { started = GetTime() }
+        if not performanceSampler then
+            performanceSampler = CreateFrame("Frame")
+            performanceSampler:SetScript("OnUpdate", function(_, elapsed)
+                if not performance or GD.activeTab ~= "Recruitment" or not GD.frame or not GD.frame:IsShown() then return end
+                performance.worstFrame = math.max(performance.worstFrame or 0, elapsed * 1000)
+                performance.sampleElapsed = (performance.sampleElapsed or 0) + elapsed
+                if performance.sampleElapsed < 0.1 then return end
+                performance.sampleElapsed = 0
+                local fps = GetFramerate and GetFramerate() or 0
+                performance.minimumFPS = math.min(performance.minimumFPS or fps, fps)
+            end)
+        end
+        performanceSampler:Show()
+        print("GuildDB: Recruitment measurement started. Leave the tab open for 5 seconds, then use /gd recruitperf.")
+        return
+    end
+    if not performance then print("GuildDB: Use /gd recruitperf start, then /gd recruitperf after 5 seconds."); return end
+    local elapsed = math.max(0.01, GetTime() - performance.started)
+    print(("GuildDB: Recruitment over %.1fs, %.0f FPS: refresh %d, filter %d, layout %d, rows %d, popout %d, text %d."):format(
+        elapsed, GetFramerate and GetFramerate() or 0, performance.refresh or 0, performance.filter or 0,
+        performance.layout or 0, performance.rows or 0, performance.popout or 0, performance.text or 0))
+    local panel = GD.frame and GD.frame.recruitment
+    print(("GuildDB: Minimum %.0f FPS, slowest frame %.1fms; full UI %.1fms total / %.1fms max; Recruitment %.1fms total / %.1fms max; filtering %.1fms; %d matches, %d row widgets."):format(
+        performance.minimumFPS or (GetFramerate and GetFramerate() or 0), performance.worstFrame or 0,
+        performance.uiMs or 0, performance.uiMax or 0, performance.recruitMs or 0, performance.recruitMax or 0,
+        performance.filterMs or 0, panel and #(panel.displayRecords or {}) or 0, panel and #(panel.rows or {}) or 0))
+    performance = nil
+    if performanceSampler then performanceSampler:Hide() end
+end)
 local function recentlySeen(db, id)
     local seen = sightings[db] and sightings[db][id]
     return seen ~= nil and time() >= seen and time() - seen <= WHO_FRESH_SECONDS
@@ -44,6 +90,13 @@ local function statusText(record)
     end
     return "[" .. status:upper() .. "]"
 end
+local function appearanceKey(colors)
+    local values = {}
+    for _, name in ipairs({ "panel", "alternate", "accent", "text", "muted", "border" }) do
+        for _, component in ipairs(colors[name]) do values[#values + 1] = tostring(component) end
+    end
+    return table.concat(values, ":")
+end
 local function allowed() return GD:CanManage() and GD.bucket ~= nil end
 local function database()
     if not allowed() then return nil end
@@ -58,7 +111,9 @@ local function database()
     return db
 end
 local function refresh()
-    if GD.frame and GD.frame:IsShown() and GD.activeTab == "Recruitment" then GD:RefreshUI() end
+    if GD.frame and GD.frame:IsShown() and GD.activeTab == "Recruitment" then
+        if allowed() then GD:RefreshRecruitment() else GD:RefreshUI() end
+    end
     if GD.recruitPopout and GD.recruitPopout:IsShown() then GD:RefreshRecruitPopout() end
 end
 local function searchFeedback(message)
@@ -114,6 +169,8 @@ function GD:ShowRecruitSavedCandidates()
 end
 
 function GD:GetRecruitCandidates(status, text, whoQuery)
+    countWork("filter")
+    local started = self:GetRecruitPerformanceClock()
     local db = database()
     if not db then return {}, 0, "Only the GM and rank 1 officers can recruit." end
     local search = currentSearch()
@@ -122,23 +179,26 @@ function GD:GetRecruitCandidates(status, text, whoQuery)
     local draft = search and whoQuery ~= nil and clean(whoQuery, 150) ~= search.query
     local requested = whoQuery ~= nil and searchContext(whoQuery) or nil
     local records, total = {}, 0
+    local guildMembers = { [key(self:PlayerName())] = true }
+    for _, member in ipairs(self.roster or {}) do guildMembers[key(member.name)] = true end
     text = tostring(text or ""):lower()
     for id, record in pairs(db.candidates) do
         total = total + 1
-        local haystack = table.concat({ record.name, record.class or "", record.note or "" }, " "):lower()
+        local matchesText = text == "" or table.concat({ record.name, record.class or "", record.note or "" }, " "):lower():find(text, 1, true)
         local inSearch = (not search and showSaved) or (search and not draft and search.state == "complete" and search.ids[id] and matchesLevel(search, record.level))
         local contactView = status == "Contacted"
         local newView = status == "New"
         local inRange = not requested or not requested.minimum or matchesLevel(requested, record.level)
-        local unguilded = record.guildKnown ~= false and (record.guild == nil or record.guild == "") and not joined(record.name)
-        local isNew = record.status == "New" and not contacted(record) and not joined(record.name)
+        local inGuild = guildMembers[key(record.name)]
+        local unguilded = record.guildKnown ~= false and (record.guild == nil or record.guild == "") and not inGuild
+        local isNew = record.status == "New" and not contacted(record) and not inGuild
         local matchesStatus = (newView and isNew) or (contactView and contacted(record))
             or (not newView and not contactView and (not status or status == "All" or record.status == status))
         -- Saved candidates are contact history, not a live online list. New only
         -- includes this search's recent results; Who's result cap makes absence
         -- insufficient evidence to label other saved players offline.
         local freshNew = search and not draft and search.state == "complete" and search.ids[id] and recentlySeen(db, id)
-        if unguilded and inRange and (newView and freshNew or not newView and (contactView or inSearch)) and matchesStatus and haystack:find(text, 1, true) then
+        if unguilded and inRange and (newView and freshNew or not newView and (contactView or inSearch)) and matchesStatus and matchesText then
             records[#records + 1] = { id = id, record = record }
         end
     end
@@ -154,6 +214,7 @@ function GD:GetRecruitCandidates(status, text, whoQuery)
     if status == "New" and not draft and (showSaved or (search and search.state == "complete")) then
         empty = "No recent uncontacted Who matches. Search Who to refresh; saved names are not proof someone is online."
     end
+    self:RecordRecruitPerformanceDuration("filter", started)
     return records, total, empty
 end
 
@@ -574,6 +635,16 @@ local function input(parent, x, y, width, limit)
     widget:SetScript("OnEscapePressed", function(self) self:ClearFocus(); GD:CloseWindowsOnEscape() end)
     return widget
 end
+local function onChangedText(widget, callback)
+    local previous = widget:GetText() or ""
+    widget:SetScript("OnTextChanged", function(self)
+        local value = self:GetText() or ""
+        if value == previous then return end
+        previous = value
+        countWork("text")
+        callback()
+    end)
+end
 local function button(panel, text, x, y, width, callback, parent)
     local widget = CreateFrame("Button", nil, parent or panel.content, "UIPanelButtonTemplate")
     widget:SetPoint("TOPLEFT", x, y)
@@ -660,7 +731,7 @@ local function build(frame)
     text(panel.findBox, "Full character name", 14, -112, "muted")
     panel.query = input(panel.findBox, 14, -64, 240, 150)
     panel.query:SetText("1-60")
-    panel.query:SetScript("OnTextChanged", function() refresh() end)
+    onChangedText(panel.query, refresh)
     panel.searchWho = button(panel, "Search Who", 264, -64, 112, function()
         local previous = panel.filter
         panel.filter = "New"
@@ -727,7 +798,7 @@ local function build(frame)
     panel.candidatesPage:HookScript("OnHide", closeFilter)
     panel.scroll:HookScript("OnVerticalScroll", closeFilter)
     panel.search = input(panel.listBox, 152, -64, 144, 100)
-    panel.search:SetScript("OnTextChanged", function() refresh() end)
+    onChangedText(panel.search, refresh)
     GD:StyleSearchBox(panel.search, "Find candidate...")
     panel.list = CreateFrame("ScrollFrame", nil, panel.listBox)
     panel.list:SetPoint("TOPLEFT", 12, -102)
@@ -735,6 +806,12 @@ local function build(frame)
     panel.listContent = CreateFrame("Frame", nil, panel.list)
     panel.listContent:SetSize(270, 220)
     panel.list:SetScrollChild(panel.listContent)
+    panel.list:HookScript("OnVerticalScroll", function()
+        if panel.displayRecords and not panel.refreshingCandidates then GD:RenderRecruitCandidateRows(panel) end
+    end)
+    panel.list:HookScript("OnSizeChanged", function()
+        if panel.displayRecords and not panel.refreshingCandidates then GD:RenderRecruitCandidateRows(panel) end
+    end)
     panel.empty = text(panel.listContent, "No matching candidates.", 4, -8, "muted")
 
     panel.workBox = card(panel.candidatesPage, "Selected candidate", "Review replies, contact actions, and private notes.")
@@ -807,9 +884,16 @@ local function build(frame)
 end
 
 function GD:LayoutRecruitment()
+    countWork("layout")
     local panel = self.frame and self.frame.recruitment
-    if not panel then return end
+    if not panel or panel.layoutInProgress then return end
+    panel.layoutInProgress = true
     local width = math.max(1, panel.scroll:GetWidth())
+    local listViewport = panel.list:GetWidth()
+    if panel.layoutWidth == width and panel.layoutPage == panel.page and panel.layoutListWidth == listViewport then
+        panel.layoutInProgress = nil
+        return
+    end
     local ui = self.UI
     panel.content:SetWidth(width)
     panel.content:SetHeight(panel.page == "Candidates" and 540 or 480)
@@ -846,12 +930,18 @@ function GD:LayoutRecruitment()
     panel.empty:SetWordWrap(true)
     self:StyleScrollFrame(panel.scroll)
     self:StyleScrollFrame(panel.list)
+    panel.layoutWidth, panel.layoutPage, panel.layoutListWidth = width, panel.page, listViewport
+    panel.layoutInProgress = nil
 end
 
 function GD:RefreshRecruitmentAppearance()
     local panel = self.frame and self.frame.recruitment
     if not panel then return end
     local colors = self:GetAppearanceColors()
+    local signature = appearanceKey(colors) .. ":" .. tostring(panel.page) .. ":" .. tostring(panel.filter)
+        .. ":" .. tostring(panel.layoutWidth)
+    if panel.appearanceKey == signature then return end
+    panel.appearanceKey = signature
     for _, box in ipairs(panel.cards) do
         self:StyleSurface(box)
     end
@@ -875,7 +965,61 @@ function GD:RefreshRecruitmentAppearance()
     self:StyleScrollFrame(panel.scroll)
     self:StyleScrollFrame(panel.list)
 end
-function GD:RefreshRecruitment()
+function GD:RenderRecruitCandidateRows(panel)
+    if panel.renderingCandidates then return end
+    panel.renderingCandidates = true
+    local records = panel.displayRecords or {}
+    local db, colors = database(), self:GetAppearanceColors()
+    if not db then panel.renderingCandidates = nil; return end
+    local first = math.max(1, math.floor(panel.list:GetVerticalScroll() / 52))
+    local last = math.min(#records, first + math.ceil(panel.list:GetHeight() / 52) + 2)
+    local signature = table.concat({first, last, panel.list:GetWidth(), panel.selected or "", panel.candidateRevision or 0}, ":")
+    if panel.candidateRenderKey == signature then panel.renderingCandidates = nil; return end
+    panel.candidateRenderKey = signature
+    countWork("rows")
+    local shown = 0
+    for recordIndex = first, last do
+        shown = shown + 1
+        local index, entry = shown, records[recordIndex]
+        local row = panel.rows[index]
+        if not row then
+            row = CreateFrame("Button", nil, panel.listContent, "UIPanelButtonTemplate")
+            row:SetHeight(48)
+            row:SetPoint("TOPLEFT", 0, -(recordIndex - 1) * 52)
+            row:SetPoint("TOPRIGHT", -2, -(recordIndex - 1) * 52)
+            row.name = label(row, "", 10, -8, "GameFontNormal")
+            row.name:SetPoint("TOPRIGHT", -10, -8)
+            row.name:SetWordWrap(false)
+            row.meta = label(row, "", 10, -28)
+            row.meta:SetPoint("TOPRIGHT", -10, -28)
+            row.meta:SetWordWrap(false)
+            row:EnableMouseWheel(true)
+            row:SetScript("OnMouseWheel", function(_, delta) panel.list:GetScript("OnMouseWheel")(panel.list, delta) end)
+            row:SetScript("OnClick", function(widget)
+                if not allowed() then return end
+                panel.selected = widget.id
+                refresh()
+            end)
+            panel.rows[index] = row
+        end
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 0, -(recordIndex - 1) * 52)
+        row:SetPoint("TOPRIGHT", -2, -(recordIndex - 1) * 52)
+        row.id = entry.id
+        local record = entry.record
+        row.name:SetText(self:Display(record.name))
+        row.meta:SetText(self:Display(statusText(record) .. " - " .. (record.level or "?") .. " " .. (record.class or "") .. " | " .. availability(db, entry.id)))
+        row.name:SetTextColor(unpack(classColor(record, colors.text)))
+        row.meta:SetTextColor(unpack(statusColor(record, colors.muted)))
+        self:StyleButton(row, panel.selected == entry.id and "primary" or nil)
+        row:Show()
+    end
+    for index = shown + 1, #panel.rows do panel.rows[index]:Hide() end
+    panel.renderingCandidates = nil
+end
+
+local function refreshRecruitment(self)
+    countWork("refresh")
     if not allowed() then return end
     local frame, db = self.frame, database()
     local panel = frame.recruitment or build(frame)
@@ -908,43 +1052,14 @@ function GD:RefreshRecruitment()
     panel.empty:SetShown(#records == 0)
     panel.empty:SetText(empty)
     self:StyleEmptyState(panel.empty)
-    for index, entry in ipairs(records) do
-        local row = panel.rows[index]
-        if not row then
-            row = CreateFrame("Button", nil, panel.listContent, "UIPanelButtonTemplate")
-            row:SetHeight(48)
-            row:SetPoint("TOPLEFT", 0, -(index - 1) * 52)
-            row:SetPoint("TOPRIGHT", -2, -(index - 1) * 52)
-            row.name = label(row, "", 10, -8, "GameFontNormal")
-            row.name:SetPoint("TOPRIGHT", -10, -8)
-            row.name:SetWordWrap(false)
-            row.meta = label(row, "", 10, -28)
-            row.meta:SetPoint("TOPRIGHT", -10, -28)
-            row.meta:SetWordWrap(false)
-            row:EnableMouseWheel(true)
-            row:SetScript("OnMouseWheel", function(_, delta) panel.list:GetScript("OnMouseWheel")(panel.list, delta) end)
-            row:SetScript("OnClick", function(widget)
-                if not allowed() then return end
-                panel.selected = widget.id
-                refresh()
-            end)
-            panel.rows[index] = row
-        end
-        row.id = entry.id
-        local record = entry.record
-        row.name:SetText(self:Display(record.name))
-        row.meta:SetText(self:Display(statusText(record) .. " - " .. (record.level or "?") .. " " .. (record.class or "") .. " | " .. availability(db, entry.id)))
-        local colors = self:GetAppearanceColors()
-        row.name:SetTextColor(unpack(classColor(record, colors.text)))
-        row.meta:SetTextColor(unpack(statusColor(record, colors.muted)))
-        self:StyleButton(row, panel.selected == entry.id and "primary" or nil)
-        row:Show()
-    end
-    for index = #records + 1, #panel.rows do panel.rows[index]:Hide() end
-    panel.listContent:SetHeight(math.max(panel.list:GetHeight(), #records * 52))
+    panel.refreshingCandidates = true
+    panel.candidateRevision = (panel.candidateRevision or 0) + 1
     panel.displayRecords = records
+    panel.listContent:SetHeight(math.max(panel.list:GetHeight(), #records * 52))
     if listAnchor then self:RestoreListScroll(panel.list, listAnchor, records, 52, function(entry) return entry.id end) end
     self:StyleScrollFrame(panel.list)
+    panel.refreshingCandidates = nil
+    self:RenderRecruitCandidateRows(panel)
     local record = db.candidates[panel.selected or ""]
     if panel.loadedCandidate ~= panel.selected then
         panel.loadedCandidate = panel.selected
@@ -954,6 +1069,16 @@ function GD:RefreshRecruitment()
     panel.selectedText:SetTextColor(unpack(classColor(record, self:GetAppearanceColors().text)))
     panel.reply:SetText(record and record.reply and ("Latest reply: " .. self:Display(record.reply)) or "Replies from contacted candidates appear here. Replies never trigger automatic invites.")
     updateContacts(panel)
+end
+
+function GD:RefreshRecruitment()
+    if self.recruitmentRefreshing then return end
+    local started = self:GetRecruitPerformanceClock()
+    self.recruitmentRefreshing = true
+    local ok, err = pcall(refreshRecruitment, self)
+    self.recruitmentRefreshing = nil
+    self:RecordRecruitPerformanceDuration("recruit", started)
+    if not ok then error(err, 0) end
 end
 
 local function popoutAllowed()
@@ -1128,7 +1253,7 @@ local function buildPopout()
     end)
     panel.searchWho:SetScript("OnLeave", function() GameTooltip:Hide() end)
     panel.query:SetScript("OnEnterPressed", function() panel.searchWho:GetScript("OnClick")() end)
-    panel.query:SetScript("OnTextChanged", function()
+    onChangedText(panel.query, function()
         panel.candidateMenu:Hide()
         GD:RefreshRecruitPopout()
     end)
@@ -1339,6 +1464,11 @@ function GD:RefreshRecruitPopoutAppearance()
     local panel = self.recruitPopout
     if not panel then return end
     local colors = self:GetAppearanceColors()
+    local record = candidate(panel.selected)
+    local signature = appearanceKey(colors) .. ":" .. tostring(panel.filter) .. ":" .. tostring(record and record.class)
+        .. ":" .. tostring(record and record.status) .. ":" .. tostring(panel:GetWidth())
+    if panel.appearanceKey == signature then return end
+    panel.appearanceKey = signature
     self:StyleSurface(panel, "window")
     self:StyleCloseButton(panel.close)
     for _, control in ipairs(panel.buttons) do self:StyleButton(control, control == panel.whisper and "primary" or nil) end
@@ -1354,20 +1484,16 @@ function GD:RefreshRecruitPopoutAppearance()
     panel.previewLabel:SetTextColor(unpack(colors.text))
     panel.queryLabel:SetTextColor(unpack(colors.muted))
     panel.resize.grip:SetVertexColor(unpack(colors.accent))
-    local record = candidate(panel.selected)
     panel.name:SetTextColor(unpack(classColor(record, colors.text)))
     for _, text in ipairs({ panel.counter, panel.meta, panel.preview, panel.reply, panel.status }) do text:SetTextColor(unpack(colors.muted)) end
     panel.meta:SetTextColor(unpack(statusColor(record, colors.muted)))
     panel.query:SetBackdropColor(unpack(colors.panel))
     panel.query:SetTextColor(unpack(colors.text))
     panel.query:SetGuildDBFocusState(panel.query:HasFocus())
-    if panel.candidateMenu:IsShown() then
-        local records = self:GetRecruitCandidates(panel.filter or "All", "", panel.query:GetText())
-        refreshPopoutChoices(panel, records)
-    end
 end
 
 function GD:RefreshRecruitPopout()
+    countWork("popout")
     local panel = self.recruitPopout
     if not panel or not panel:IsShown() then return end
     if not popoutAllowed() or panel.owner ~= popoutOwner() then panel:Hide(); return end
@@ -1378,6 +1504,7 @@ function GD:RefreshRecruitPopout()
     if not index then index = #records > 0 and 1 or nil; panel.selected = index and records[index].id end
     local record = index and records[index].record
     self:RefreshRecruitPopoutAppearance()
+    if panel.candidateMenu:IsShown() then refreshPopoutChoices(panel, records) end
     panel.counter:SetText((index or 0) .. " / " .. #records .. (panel.filter == "Contacted" and " contacts" or "") .. " | " .. today(db) .. "/" .. DAILY_LIMIT .. " today")
     panel.viewButton:SetText((panel.filter or "All") == "All" and "All saved" or panel.filter)
     local search = currentSearch()

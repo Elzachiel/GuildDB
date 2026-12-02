@@ -13,7 +13,6 @@ function GD:RefreshPopoutAppearance()
         window.accent:SetColorTexture(unpack(colors.accent))
         window.title:SetTextColor(unpack(colors.text))
         window.body:SetTextColor(unpack(colors.muted))
-        if window.close then self:StyleCloseButton(window.close) end
         if window.timer then window.timer:SetColorTexture(colors.accent[1], colors.accent[2], colors.accent[3], 0.7) end
     end
     if pvpPopup then
@@ -23,7 +22,7 @@ function GD:RefreshPopoutAppearance()
     end
 end
 
-local function polishNotification(window, dismiss)
+local function polishNotification(window)
     window:SetWidth(WIDTH)
     window.accent:ClearAllPoints()
     window.accent:SetPoint("TOPLEFT", 0, -1)
@@ -34,16 +33,12 @@ local function polishNotification(window, dismiss)
     window.icon:SetSize(36, 36)
     window.title:ClearAllPoints()
     window.title:SetPoint("TOPLEFT", 64, -14)
-    window.title:SetPoint("TOPRIGHT", -38, -14)
+    window.title:SetPoint("TOPRIGHT", -16, -14)
     window.body:ClearAllPoints()
     window.body:SetPoint("TOPLEFT", window.title, "BOTTOMLEFT", 0, -6)
     window.body:SetPoint("RIGHT", -16, 0)
     window.body:SetWordWrap(true)
     window.body:SetSpacing(2)
-    window.close = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
-    GD:StyleCloseButton(window.close)
-    window.close:SetPoint("TOPRIGHT", -8, -8)
-    window.close:SetScript("OnClick", dismiss)
     window.timer = window:CreateTexture(nil, "ARTWORK")
     window.timer:SetPoint("BOTTOMLEFT", 16, 7)
     window.timer:SetSize(WIDTH - 32, 2)
@@ -94,7 +89,7 @@ local function nextToast()
         toast.body:SetWordWrap(true)
         toast.body:SetTextColor(0.78, 0.84, 0.9)
         toast:Hide()
-        polishNotification(toast, function() toast:Hide(); nextToast() end)
+        polishNotification(toast)
 
         toast:SetScript("OnMouseUp", function(self)
             local callback = self.onClick
@@ -195,7 +190,12 @@ function GD:ShowPvPPopup(points, victim, level, totalPoints)
         pvpPopup.body:SetPoint("RIGHT", -12, 0)
         pvpPopup.body:SetJustifyH("LEFT")
         pvpPopup.body:SetTextColor(0.78, 0.84, 0.9)
-        polishNotification(pvpPopup, function() pvpPopup:Hide(); pvpPopup.sum, pvpPopup.count = 0, 0 end)
+        polishNotification(pvpPopup)
+        pvpPopup:EnableMouse(true)
+        pvpPopup:SetScript("OnMouseUp", function(self)
+            self:Hide()
+            self.sum, self.count = 0, 0
+        end)
         pvpPopup:SetScript("OnUpdate", function(self, elapsed)
             self.left = (self.left or 0) - elapsed
             self.timer:SetWidth(math.max(1, (WIDTH - 32) * math.max(0, self.left / DEFAULT_DURATION)))
