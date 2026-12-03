@@ -998,12 +998,14 @@ local function buildStandings(frame)
     panel.pointsHeader = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     panel.pointsHeader:SetPoint("TOPRIGHT", -32, -170)
     panel.pointsHeader:SetText("DKP")
-    panel.scroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
+    panel.scroll = CreateFrame("ScrollFrame", nil, panel)
     panel.scroll:SetPoint("TOPLEFT", 16, -192)
     panel.scroll:SetPoint("BOTTOMRIGHT", -32, 42)
     panel.content = CreateFrame("Frame", nil, panel.scroll)
     panel.content:SetSize(400, 100)
     panel.scroll:SetScrollChild(panel.content)
+    panel.content:EnableMouseWheel(true)
+    panel.content:SetScript("OnMouseWheel", function(_, delta) panel.scroll:GetScript("OnMouseWheel")(panel.scroll, delta) end)
     panel.empty = text(panel.content, "GameFontHighlight", 8, -12)
     panel.footer = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     panel.footer:SetPoint("BOTTOMLEFT", 16, 16)
@@ -1043,10 +1045,7 @@ function GD:RefreshDKP()
     else rows, total = self:GetDKPStandings(panel.search:GetText()) end
     local canAward = self:CanAdjustDKP() and not panel.historyMode and (not panel.section or panel.section == "Raids")
     local colors = self:GetAppearanceColors()
-    local width = math.max(100, panel.scroll:GetWidth())
-    panel.content:SetWidth(width)
     local rowHeight = panel.historyMode and 68 or 48
-    panel.content:SetHeight(math.max(panel.scroll:GetHeight(), #rows * rowHeight))
     panel.title:SetText((self:IsDKPSoloTesting() and "SOLO TEST - " or "") .. (panel.historyMode and "DKP History" or "DKP Standings"))
     panel.title:SetWidth(math.max(100, frame.detailPanel:GetWidth() - 258))
     panel.startingBids:Show()
@@ -1079,6 +1078,11 @@ function GD:RefreshDKP()
         return
     end
     if self.RefreshDKPPersonalCard then self:RefreshDKPPersonalCard(panel) end
+    local width = math.max(100, panel.scroll:GetWidth())
+    panel.content:SetWidth(width)
+    -- Measure the entries themselves; padding to the viewport can leave a false
+    -- scroll range when its size settles, and the last row has no trailing gap.
+    panel.content:SetHeight(math.max(52, #rows * rowHeight - 4))
     panel.footer:SetText(self:IsDKPSoloTesting() and "SOLO TEST: temporary data, no guild sync. /gd dkptest exits." or "Only the Guild Master can award, grant or take DKP. History records every adjustment.")
     for index, member in ipairs(rows) do
         local row = panel.rows[index]
@@ -1104,6 +1108,12 @@ function GD:RefreshDKP()
             row.deduct:SetText("Take DKP")
             row.deduct:SetScript("OnClick", function() GD:ShowDKPAwardForm(row.member, true) end)
             row:EnableMouse(true)
+            row:EnableMouseWheel(true)
+            row:SetScript("OnMouseWheel", function(_, delta) panel.scroll:GetScript("OnMouseWheel")(panel.scroll, delta) end)
+            for _, control in ipairs({ row.award, row.deduct }) do
+                control:EnableMouseWheel(true)
+                control:SetScript("OnMouseWheel", function(_, delta) panel.scroll:GetScript("OnMouseWheel")(panel.scroll, delta) end)
+            end
             row:SetScript("OnEnter", function()
                 GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
                 if not row.record then
@@ -1155,6 +1165,7 @@ function GD:RefreshDKP()
         or (total == 0 and "Waiting for the guild roster..." or "No guild members match your search."))
     panel.empty:SetWidth(math.max(1, width - 16))
     self:StyleEmptyState(panel.empty)
+    panel.scroll:UpdateScrollChildRect()
     self:StyleScrollFrame(panel.scroll)
 end
 

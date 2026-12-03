@@ -196,21 +196,23 @@ function GD:StyleScrollFrame(scroll)
         bar:SetThumbTexture("Interface/Buttons/WHITE8X8")
         bar.track = bar:CreateTexture(nil, "BACKGROUND")
         bar.track:SetAllPoints()
-        local function sync()
+        local function sync(offset)
             if bar.syncing or scroll.GuildDBRefreshing then return end
             bar.syncing = true
             local child = scroll:GetScrollChild()
             local viewport = math.max(1, scroll:GetHeight())
             local height = child and child:GetHeight() or viewport
             local maximum = math.max(0, height - viewport)
-            local position = math.max(0, math.min(maximum, scroll:GetVerticalScroll()))
+            -- OnVerticalScroll can run before GetVerticalScroll reflects the new offset.
+            local current = offset == nil and scroll:GetVerticalScroll() or offset
+            local position = math.max(0, math.min(maximum, current))
             bar:SetMinMaxValues(0, math.max(1, maximum))
             bar:SetValue(position)
             local trackHeight = math.max(1, bar:GetHeight())
             bar:GetThumbTexture():SetSize(6, math.min(trackHeight, math.max(24, trackHeight * viewport / math.max(viewport, height))))
             bar:SetShown(maximum > 0)
             if scroll.ScrollBar then scroll.ScrollBar:Hide() end
-            if position ~= scroll:GetVerticalScroll() then scroll:SetVerticalScroll(position) end
+            if position ~= current then scroll:SetVerticalScroll(position) end
             bar.syncing = false
         end
         bar:SetScript("OnValueChanged", function(_, value)
@@ -219,13 +221,16 @@ function GD:StyleScrollFrame(scroll)
         local function wheel(_, delta)
             local child = scroll:GetScrollChild()
             local maximum = math.max(0, (child and child:GetHeight() or 0) - scroll:GetHeight())
-            scroll:SetVerticalScroll(math.max(0, math.min(maximum, scroll:GetVerticalScroll() - delta * 40)))
+            local current = scroll:GetVerticalScroll()
+            local position = math.max(0, math.min(maximum, current - delta * 40))
+            if position ~= current then scroll:SetVerticalScroll(position) end
         end
         scroll:EnableMouseWheel(true)
         scroll:SetScript("OnMouseWheel", wheel)
         bar:EnableMouseWheel(true)
         bar:SetScript("OnMouseWheel", wheel)
-        for _, event in ipairs({ "OnScrollRangeChanged", "OnVerticalScroll", "OnSizeChanged", "OnShow" }) do scroll:HookScript(event, sync) end
+        scroll:HookScript("OnVerticalScroll", function(_, offset) sync(offset) end)
+        for _, event in ipairs({ "OnScrollRangeChanged", "OnSizeChanged", "OnShow" }) do scroll:HookScript(event, function() sync() end) end
         if scroll.ScrollBar then
             scroll.ScrollBar:Hide()
             scroll.ScrollBar:HookScript("OnShow", function(native) native:Hide() end)
@@ -1350,11 +1355,17 @@ local function build()
     frame.header:SetHeight(70)
     frame.header:EnableMouse(true)
     frame.header:RegisterForDrag("LeftButton")
-    frame.header:SetScript("OnDragStart", function() frame:StartMoving() end)
-    frame.header:SetScript("OnDragStop", function()
+    local function stopDragging()
         frame:StopMovingOrSizing()
+        frame.header:SetScript("OnUpdate", nil)
         GD:PositionRankLayer()
+    end
+    frame.header:SetScript("OnDragStart", function()
+        frame:StartMoving()
+        frame.header:SetScript("OnUpdate", function() GD:PositionRankLayer() end)
     end)
+    frame.header:SetScript("OnDragStop", stopDragging)
+    frame.header:HookScript("OnHide", stopDragging)
     frame.headerBg = frame.header:CreateTexture(nil, "BACKGROUND")
     frame.headerBg:SetAllPoints()
     frame.headerBg:SetColorTexture(HEADER_BG[1], HEADER_BG[2], HEADER_BG[3], HEADER_BG[4])

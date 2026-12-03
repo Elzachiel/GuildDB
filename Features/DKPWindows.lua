@@ -1291,8 +1291,9 @@ local function buildWorkspace(panel)
     area.nextItem:SetScript("OnClick", function() GD:ShowDKPAuctionQueue() end)
     itemTooltip(area.nextItem, function() return area.nextItem.link or "" end)
     area.nextItem:Hide()
-    area.scroll = CreateFrame("ScrollFrame", nil, area, "UIPanelScrollFrameTemplate")
+    area.scroll = CreateFrame("ScrollFrame", nil, area)
     area.scroll:SetPoint("TOPLEFT", 0, -90); area.scroll:SetPoint("BOTTOMRIGHT", -20, 0)
+    area.scrollTop = -90
     area.content = CreateFrame("Frame", nil, area.scroll); area.content:SetSize(400, 200); area.scroll:SetScrollChild(area.content)
     area.empty = label(area.content, "GameFontHighlight", 8, -8)
     panel.workspace = area
@@ -1345,7 +1346,7 @@ function GD:RefreshDKPWorkspace(panel)
     area.live:Hide(); area.nextItem:Hide(); area.description:Show()
     area.description:SetHeight(44)
     for _, control in ipairs(area.filters) do control:Hide() end
-    area.scroll:ClearAllPoints(); area.scroll:SetPoint("TOPLEFT", 0, -90); area.scroll:SetPoint("BOTTOMRIGHT", -20, 0)
+    local scrollTop = -90
     panel.title:SetText((self:IsDKPSoloTesting() and "SOLO TEST - DKP " or "DKP ") .. section); panel.searchLabel:SetText("Search " .. section:lower())
     if section == "Auctions" then
         local active = self:GetDKPActiveAuction()
@@ -1365,7 +1366,7 @@ function GD:RefreshDKPWorkspace(panel)
             area.live.rarity:SetTextColor(itemInfo.r, itemInfo.g, itemInfo.b)
             area.live.detail:SetText(leadingText(leader) .. "\nMinimum " .. active.data.minimum .. " | Increase " .. active.data.increment .. " | Host: " .. self:DKPCharacterText(active.data.owner))
             area.live.detail:SetTextColor(unpack(colors.text)); updateTimer(area.live.timer, active)
-            area.scroll:ClearAllPoints(); area.scroll:SetPoint("TOPLEFT", 0, -150); area.scroll:SetPoint("BOTTOMRIGHT", -20, 0)
+            scrollTop = -150
             local openAction = { "Bid Window", function() self:ShowDKPAuctionPopup(active.id) end }
             table.insert(actions, 1, openAction)
             local classColors = bidderColors()
@@ -1480,7 +1481,7 @@ function GD:RefreshDKPWorkspace(panel)
             local control = area.filters[index]; control.category = category; control:SetText(category); control:Show()
             self:StyleButton(control, category == selected and "primary" or nil)
         end
-        area.scroll:ClearAllPoints(); area.scroll:SetPoint("TOPLEFT", 0, -104); area.scroll:SetPoint("BOTTOMRIGHT", -20, 0)
+        scrollTop = -104
     end
     local counts = { Raids = "raids", Officer = officerLoot and "purchases" or "adjustments" }
     local summary = section == "Auctions" and (#self:GetDKPSystemRecords("DKU") .. " auctions saved")
@@ -1496,8 +1497,13 @@ function GD:RefreshDKPWorkspace(panel)
             nextItem.icon:SetTexture(info.icon); nextItem.link = info.link
             nextItem.text:SetText("Next in your queue: " .. info.name .. "\n" .. entry.minimum .. " DKP minimum | " .. entry.duration .. " sec")
             nextItem.text:SetTextColor(info.r, info.g, info.b); nextItem:SetBackdropColor(unpack(colors.alternate)); nextItem:SetBackdropBorderColor(unpack(colors.muted)); nextItem:Show()
-            area.scroll:ClearAllPoints(); area.scroll:SetPoint("TOPLEFT", 0, self:GetDKPActiveAuction() and -202 or -144); area.scroll:SetPoint("BOTTOMRIGHT", -20, 0)
+            scrollTop = self:GetDKPActiveAuction() and -202 or -144
         end
+    end
+    -- Apply only the final layout so refreshes cannot clamp to a temporary viewport.
+    if area.scrollTop ~= scrollTop then
+        area.scrollTop = scrollTop
+        area.scroll:ClearAllPoints(); area.scroll:SetPoint("TOPLEFT", 0, scrollTop); area.scroll:SetPoint("BOTTOMRIGHT", -20, 0)
     end
     area.description:SetWidth(math.max(100, area:GetWidth())); area.description:SetTextColor(unpack(colors.muted))
     local width, totalHeight = math.max(100, area.scroll:GetWidth()), 0
@@ -1508,6 +1514,8 @@ function GD:RefreshDKPWorkspace(panel)
         local row = area.rows[index]
         if not row then
             row = CreateFrame("Frame", nil, area.content); row:SetHeight(78)
+            row:EnableMouseWheel(true)
+            row:SetScript("OnMouseWheel", function(_, delta) area.scroll:GetScript("OnMouseWheel")(area.scroll, delta) end)
             row.background = row:CreateTexture(nil, "BACKGROUND"); row.background:SetAllPoints()
             row.title = label(row, "GameFontNormal", 8, -8); row.detail = label(row, "GameFontHighlightSmall", 8, -28)
             row.amount = label(row, "GameFontNormal", 0, -8); row.amount:SetPoint("TOPRIGHT", -8, -8); row.amount:SetWidth(118); row.amount:SetJustifyH("RIGHT")
