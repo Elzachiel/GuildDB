@@ -987,7 +987,11 @@ local function buildStandings(frame)
     panel.search:SetMaxLetters(100)
     GD:StyleEditBox(panel.search)
     panel.search:SetScript("OnEscapePressed", function(input) input:ClearFocus(); frame:Hide(); if GD.CloseWindowsOnEscape then GD:CloseWindowsOnEscape() end end)
-    panel.search:SetScript("OnTextChanged", function()
+    local previousSearch = panel.search:GetText() or ""
+    panel.search:SetScript("OnTextChanged", function(input)
+        local query = input:GetText() or ""
+        if query == previousSearch then return end
+        previousSearch = query
         panel.scroll:SetVerticalScroll(0)
         if panel.workspace then panel.workspace.scroll:SetVerticalScroll(0) end
         GD:RefreshDKP()
@@ -1016,7 +1020,7 @@ local function buildStandings(frame)
     return panel
 end
 
-function GD:RefreshDKP()
+local function refreshDKP(self)
     local frame = self.frame
     if not frame then return end
     if not self:IsDKPEnabled() or self.activeTab ~= "DKP" then
@@ -1167,6 +1171,34 @@ function GD:RefreshDKP()
     self:StyleEmptyState(panel.empty)
     panel.scroll:UpdateScrollChildRect()
     self:StyleScrollFrame(panel.scroll)
+    local bar = panel.scroll.GuildDBScrollBar
+    if bar then
+        bar:SetFrameLevel(panel.content:GetFrameLevel() + 10)
+        bar:SetHitRectInsets(-5, -5, 0, 0)
+    end
+end
+
+function GD:RefreshDKP()
+    if self.dkpRefreshing then return end
+    self.dkpRefreshing = true
+    local panel = self.frame and self.frame.dkp
+    local scroll = panel and panel.scroll
+    local bucket = panel and panel.bucket
+    local ownsScroll = scroll and not scroll.GuildDBRefreshing
+    local position = scroll and scroll:GetVerticalScroll()
+    if ownsScroll then scroll.GuildDBRefreshing = true end
+    local ok, err = pcall(refreshDKP, self)
+    if ownsScroll then
+        scroll:UpdateScrollChildRect()
+        scroll.GuildDBRefreshing = nil
+        local child = scroll:GetScrollChild()
+        local maximum = math.max(0, (child and child:GetHeight() or 0) - scroll:GetHeight())
+        local target = bucket == panel.bucket and math.min(position, maximum) or 0
+        if scroll:GetVerticalScroll() ~= target then scroll:SetVerticalScroll(target) end
+        if scroll.GuildDBScrollBar then scroll.GuildDBScrollBar.sync(target) end
+    end
+    self.dkpRefreshing = nil
+    if not ok then error(err, 0) end
 end
 
 GD:RegisterTab("DKP", function() return GD:IsDKPEnabled() and "Standings\nGuild members and current DKP balances." or "" end)
