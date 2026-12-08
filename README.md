@@ -82,7 +82,7 @@ PvP rankings use total eligible kills plus automatic bounty bonuses, regardless 
 
 ## Install for development
 
-Release versions use `0.2.NN`, starting at `0.2.01`. Increment the final number after every 15 completed addon features or fixes, keeping the TOC version and `GD.version` in sync. Track progress toward the next bump in AGENTS.md; instruction-only and documentation-only updates do not count.
+Release versions use `0.3.NN`, starting at `0.3.0` for the major calendar synchronization update. Increment the final number after every 15 completed addon features or fixes, keeping the TOC version and `GD.version` in sync. Track progress toward the next bump in AGENTS.md; instruction-only and documentation-only updates do not count.
 
 Copy this folder into the client's `Interface/AddOns` directory, enable **GuildDB** on the AddOns screen, and join a guild.
 

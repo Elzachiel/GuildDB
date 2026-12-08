@@ -1,4 +1,4 @@
-# Major change: in-game calendar synchronization
+# 0.3.0 — Major change: in-game calendar synchronization
 
 - Convert addon event timestamps to realm time when creating, editing, and matching in-game calendar entries, including date rollover across timezones.
 - Submit Going, Maybe, and Absent signups directly to the matching native calendar entry without depending on asynchronous event opening.
