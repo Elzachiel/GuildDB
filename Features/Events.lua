@@ -6,6 +6,27 @@ local syncGameCalendarRSVP
 local EVENT_SETTINGS_MARKER = "\n\n[GuildDB calendar settings]\n"
 local CALENDAR_TYPES = { Raid = 0, Dungeon = 1, PvP = 2, Meeting = 3, Other = 4 }
 
+-- Native calendar setters and guild-event lookup use realm wall time, not
+-- the computer's local time or a generic epoch-to-calendar conversion.
+local function gameCalendarTime(stamp)
+    local now = GetServerTime and GetServerTime() or time()
+    local realm = C_DateAndTime and C_DateAndTime.GetCurrentCalendarTime
+        and C_DateAndTime.GetCurrentCalendarTime()
+    if not realm or not realm.year or not realm.month or not realm.monthDay
+        or realm.hour == nil or realm.minute == nil then return nil end
+    local utc = date("!*t", now)
+    -- Interpret both wall clocks with the same DST flag so the computer's
+    -- timezone/DST cannot leak into the realm offset. Include the full date
+    -- to handle different days, months and years on the two clocks.
+    utc.sec, utc.isdst = 0, false
+    local realmStamp = time({year=realm.year, month=realm.month, day=realm.monthDay,
+        hour=realm.hour, min=realm.minute, sec=0, isdst=false})
+    local offset = realmStamp - time(utc)
+    local target = date("!*t", stamp + offset)
+    return {year=target.year, month=target.month, monthDay=target.day,
+        hour=target.hour, minute=target.min}
+end
+
 local function signupCharacterKey()
     return (GetRealmName and GetRealmName() or "") .. "|" .. GD:PlayerName()
 end
@@ -726,11 +747,11 @@ function GD:SetRSVPForEvent(eventId, status, role, note, spec)
     event.rsvps[player] = { status = status, ts = ts, role = role, spec = spec, note = note }
     self:RememberRaidSignup(role, spec)
     sendRSVP(event.id, player, event.rsvps[player])
-    local calendarSynced = syncGameCalendarRSVP and syncGameCalendarRSVP(event, status)
+    local calendarSynced, calendarReason = syncGameCalendarRSVP(event, status)
     if self.RefreshUI then self:RefreshUI() end
     local result = "RSVP saved as " .. status .. " for " .. event.title .. "."
     if calendarSynced then result = result .. " Your in-game guild-calendar signup was updated."
-    else result = result .. " No matching native calendar entry was found, so this RSVP is in GuildDB only." end
+    else result = result .. " RSVP saved in GuildDB only: " .. (calendarReason or "Calendar sync is unavailable.") end
     return true, result
 end
 
@@ -769,12 +790,13 @@ function GD:AddEventToGameCalendar(eventId)
         or type(calendar.EventSetTime) ~= "function" or type(calendar.AddEvent) ~= "function" then
         return false, "Your game client does not provide guild calendar event creation."
     end
-    if type(C_DateAndTime) ~= "table" or type(C_DateAndTime.GetCalendarTimeFromEpoch) ~= "function" then
+    local calendarTime = gameCalendarTime(event.at)
+    if not calendarTime then
         return false, "Your game client does not provide calendar date conversion."
     end
 
     -- Calendar writes are protected by the game and must happen directly from
-    -- a user click. Convert the shared Unix timestamp to the client's calendar
+    -- a user click. Convert the shared Unix timestamp to the realm's calendar
     -- date, then create a native guild sign-up event that guildmates can see.
     local settings = normalizeCalendarSettings(event.calendarSettings, event.eventType)
     if settings.inviteMode == "selected" and #parseInviteNames(settings.inviteNames) == 0 then
@@ -782,11 +804,6 @@ function GD:AddEventToGameCalendar(eventId)
     end
     local inviteWarnings = {}
     local ok, err = pcall(function()
-        local calendarTime = C_DateAndTime.GetCalendarTimeFromEpoch(event.at * 1000000)
-        if type(calendarTime) ~= "table" or not calendarTime.year or not calendarTime.month
-            or not calendarTime.monthDay or calendarTime.hour == nil or calendarTime.minute == nil then
-            error("The event date could not be converted.")
-        end
         calendar.CreateGuildSignUpEvent()
         calendar.EventSetTitle((event.title or "Guild event"):sub(1, 64))
         if type(calendar.EventSetType) == "function" then
@@ -815,29 +832,40 @@ function GD:AddEventToGameCalendar(eventId)
     return true, message
 end
 
-local function findGameCalendarEvent(event)
+local function findGameCalendarEvent(event, lookupOnly)
     local calendar = C_Calendar
     if not calendar or type(calendar.GetNumGuildEvents) ~= "function"
         or type(calendar.GetGuildEventInfo) ~= "function" or type(calendar.GetEventIndexInfo) ~= "function"
-        or type(calendar.OpenEvent) ~= "function" then return nil, "Guild calendar lookup is unavailable." end
-    local target = C_DateAndTime and C_DateAndTime.GetCalendarTimeFromEpoch
-        and C_DateAndTime.GetCalendarTimeFromEpoch(event.at * 1000000)
+        or (not lookupOnly and type(calendar.OpenEvent) ~= "function") then return nil, "Guild calendar lookup is unavailable." end
+    local target = gameCalendarTime(event.at)
     if not target then return nil, "Could not convert the event date for the game calendar." end
 
-    local matches = {}
+    -- Keep older, incorrectly timed exports reachable so editing the addon
+    -- event can repair their native time without creating a duplicate.
+    local legacy
+    if C_DateAndTime and type(C_DateAndTime.GetCalendarTimeFromEpoch) == "function" then
+        local ok, value = pcall(C_DateAndTime.GetCalendarTimeFromEpoch, event.at * 1000000)
+        if ok and type(value) == "table" then legacy = value end
+    end
+    local function sameTime(info, value)
+        return value and info.year == value.year and info.month == value.month and info.monthDay == value.monthDay
+            and info.hour == value.hour and info.minute == value.minute
+    end
+    local matches, legacyMatches = {}, {}
     for index = 1, (calendar.GetNumGuildEvents() or 0) do
         local info = calendar.GetGuildEventInfo(index)
         if info and info.calendarType == "GUILD_EVENT" and info.title == (event.title or ""):sub(1, 64)
-            and info.year == target.year and info.month == target.month and info.monthDay == target.monthDay
-            and info.hour == target.hour and info.minute == target.minute then
+            and (sameTime(info, target) or sameTime(info, legacy)) then
             local eventIndex = info.eventID and calendar.GetEventIndexInfo(info.eventID)
-            if eventIndex then matches[#matches + 1] = { info = info, index = eventIndex } end
+            local list = sameTime(info, target) and matches or legacyMatches
+            if eventIndex then list[#list + 1] = { info = info, index = eventIndex } end
         end
     end
+    if #matches == 0 then matches = legacyMatches end
     if #matches == 0 then return nil, "No matching native guild-calendar entry was found." end
     if #matches > 1 then return nil, "More than one calendar entry matches; refusing to change an ambiguous entry." end
     local match = matches[1]
-    if not calendar.OpenEvent(match.index.offsetMonths, match.index.monthDay, match.index.eventIndex) then
+    if not lookupOnly and not calendar.OpenEvent(match.index.offsetMonths, match.index.monthDay, match.index.eventIndex) then
         return nil, "The native calendar entry could not be opened. Try again after the calendar finishes loading."
     end
     return match.info, nil, target, match.index
@@ -853,7 +881,8 @@ function GD:UpdateGameCalendarEvent(oldEvent, at, title, details, settings)
     if type(calendar.EventCanEdit) == "function" and not calendar.EventCanEdit() then
         return false, "The game calendar does not grant this officer permission to edit that entry."
     end
-    local target = C_DateAndTime.GetCalendarTimeFromEpoch(at * 1000000)
+    local target = gameCalendarTime(at)
+    if not target then return false, "Could not convert the event date for the game calendar." end
     settings = normalizeCalendarSettings(settings or oldEvent.calendarSettings, oldEvent.eventType)
     if settings.inviteMode == "selected" and #parseInviteNames(settings.inviteNames) == 0 then
         return false, "Enter at least one player name or choose a different invitation option."
@@ -916,15 +945,24 @@ end
 
 syncGameCalendarRSVP = function(event, status)
     local calendar = C_Calendar
-    if not calendar then return false end
-    local selected = findGameCalendarEvent(event)
-    if not selected then return false end
-    local action = status == "going" and calendar.EventSignUp
-        or status == "tentative" and calendar.EventTentative
-        or calendar.EventDecline
-    if type(action) ~= "function" then return false end
-    local ok = pcall(action)
-    return ok
+    if not calendar then return false, "Guild calendar lookup is unavailable." end
+    local selected, reason, _, index = findGameCalendarEvent(event, true)
+    if not selected then return false, reason end
+    -- Opening an event loads its invites asynchronously. The context-menu
+    -- actions target an explicit index and work directly from the signup click.
+    local action
+    if status == "going" then action = calendar.ContextMenuEventSignUp
+    elseif status == "tentative" then action = calendar.ContextMenuInviteTentative
+    else action = calendar.ContextMenuInviteDecline end
+    if type(action) ~= "function" or type(calendar.ContextMenuSelectEvent) ~= "function" then
+        return false, "Your game client does not provide calendar signup actions."
+    end
+    local ok, err = pcall(function()
+        calendar.ContextMenuSelectEvent(index.offsetMonths, index.monthDay, index.eventIndex)
+        if action() == false then error("The game calendar rejected this signup.") end
+    end)
+    if not ok then return false, "Calendar signup failed: " .. tostring(err) end
+    return true
 end
 
 local function createCommand(rest, eventType)
