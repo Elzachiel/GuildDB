@@ -122,6 +122,10 @@ end
 
 function GD:ShowDKPStartAuction(itemLink, queueMode)
     if not self:IsDKPEnabled() or not self:CanConfigureDKP() then return end
+    if not queueMode and not self:GetDKPActiveRaid() then
+        report(false, "Start a raid recording in DKP > Raids before starting an auction.")
+        return
+    end
     local review = ownedBucket(function(values)
         local item, name = self:GetDKPItemIdentity(values[1])
         if not item then return false, "Enter an item link or numeric ID." end
@@ -1387,7 +1391,9 @@ function GD:RefreshDKPWorkspace(panel)
                 confirm("Stop Stale Auction", "Stop this auction if its host disconnected?\nAvailable 60 seconds after the bidding deadline.\nNo DKP is charged for a cancelled auction.", ownedBucket(function() return self:StopStaleDKPRecording(active.id, "auction") end), "Stop")
             end }
         end
-        area.description:SetText("MS bids take priority over OS. Equal bids use acceptance order. Last-second bids extend the shared deadline. At timeout, the host automatically awards the valid winner or cancels without a charge.")
+        area.description:SetText(not active and not self:GetDKPActiveRaid()
+            and "Start a raid recording in DKP > Raids to open auctions. You can prepare your item queue before the raid starts."
+            or "MS bids take priority over OS. Equal bids use acceptance order. Last-second bids extend the shared deadline. At timeout, the host automatically awards the valid winner or cancels without a charge.")
         for _, r in ipairs(self:GetDKPSystemRecords("DKU")) do
             local a, current = r.data, r
             local leader = self:GetDKPAuctionLeader(r)

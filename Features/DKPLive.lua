@@ -70,6 +70,7 @@ function GD:TickDKPLive()
 end
 function GD:RecoverDKPAuction(auctionID)
     if not self:IsDKPEnabled() or not self:CanConfigureDKP() or self:IsDKPSoloTesting() then return false, "Only officers can recover live guild auctions." end
+    if not self:GetDKPActiveRaid() then return false, "Start a raid recording in DKP > Raids before recovering an auction." end
     local auction = self:GetDKPAuction(auctionID)
     if not auction or self:GetDKPActiveAuction() ~= auction then return false, "This is no longer the active auction." end
     -- A connected but delayed host must never be displaced.

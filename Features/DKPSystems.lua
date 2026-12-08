@@ -416,6 +416,7 @@ end
 
 function GD:StartDKPAuction(item, minimum, increment, duration)
     if not allowed() then return false, "Only the GM or rank 1 officers can start auctions." end
+    if not self:GetDKPActiveRaid() then return false, "Start a raid recording in DKP > Raids before starting an auction." end
     self:ResolveExpiredDKPAuctions()
     if self:GetDKPActiveAuction() then return false, "Finish or cancel the current guild auction first." end
     local itemID, label = self:GetDKPItemIdentity(item)
