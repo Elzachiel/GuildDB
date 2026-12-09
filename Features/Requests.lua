@@ -165,6 +165,12 @@ function GD:RefreshRequests(frame, showForm)
         frame.requests = workspace
     end
     local workspace = frame.requests
+    local crafting = (self.workshopView or "Crafting") == "Crafting"
+    workspace.looking:SetShown(not crafting)
+    workspace.crafting:SetShown(crafting)
+    local selectedPanel = crafting and workspace.crafting or workspace.looking
+    selectedPanel:ClearAllPoints()
+    selectedPanel:SetAllPoints(workspace)
     local colors = self:GetAppearanceColors()
     refreshPanel(workspace.looking, self:GetActiveLookingRequests(), false, colors)
     refreshPanel(workspace.crafting, self:GetActiveCraftingRequests(), true, colors)

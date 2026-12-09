@@ -1,7 +1,9 @@
 -- Personal preferences plus per-guild, officer-managed feature visibility.
 local _, GD = ...
 
-local defaults = { onlineOnly = true, scale = 1, popups = true, raidReminders = true, levelGuildChat = false, shareMapLocation = false, accentColor = 1, uiTheme = 1, showMinimapButton = true, minimapAngle = 225, dkpAuctionWidth = 520, dkpAuctionHeight = 610, dkpOutbidSound = false, dkpOutbidFlash = false, dkpAutoMasterLoot = false, dkpCountdownSound = false }
+local defaults = { reduceMotion = false, windowWidth = 1180, windowHeight = 760, winterSnow = true, guildKey = true, onlineOnly = true, scale = 1, popups = true, raidReminders = true, levelGuildChat = false, shareMapLocation = false, accentColor = 1, uiTheme = 1, showMinimapButton = true, minimapAngle = 225, dkpAuctionWidth = 520, dkpAuctionHeight = 610, dkpOutbidSound = false, dkpOutbidFlash = false, dkpAutoMasterLoot = false, dkpCountdownSound = false }
+
+defaults.christmasEffects = true
 
 function GD:ResetAppearance()
     self:SetSetting("accentColor", defaults.accentColor)
@@ -105,6 +107,7 @@ function GD:SetSetting(key, value)
     else
         return
     end
+    if key == "guildKey" and self.RefreshGuildKey then self:RefreshGuildKey() end
     if key == "scale" and self.frame then self.frame:SetScale(value) end
     if key == "onlineOnly" then
         if self.frame and self.frame.rosterOnlineCheck then
@@ -370,6 +373,11 @@ local function build(parent)
     gmPanel:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", 0, 0)
     gmPanel:Hide()
     list[#list + 1] = gmPanel
+    local dataPanel=CreateFrame("Frame",nil,parent)
+    dataPanel:SetPoint("TOPLEFT",parent,"TOPLEFT",0,-40)
+    dataPanel:SetPoint("BOTTOMRIGHT",parent,"BOTTOMRIGHT",0,0)
+    dataPanel:Hide()
+    list[#list+1]=dataPanel
     GD.settingsPanels = { personalPanel, appearancePanel, officerPanel, pvpPanel, gmPanel }
 
     local appearanceTab
@@ -377,6 +385,7 @@ local function build(parent)
     local pvpTab
     local personalTab
     local gmTab
+    local dataTab
     local function selectSettingsSection(section)
         local canManage = GD:CanManage()
         if (section == "officer" or section == "pvp") and not canManage then section = "personal" end
@@ -388,6 +397,8 @@ local function build(parent)
         officerPanel:SetShown(section == "officer")
         pvpPanel:SetShown(section == "pvp")
         gmPanel:SetShown(section == "gm")
+        dataPanel:SetShown(section == "data")
+        if dataTab then GD:StyleButton(dataTab,section=="data" and "primary" or nil) end
         officerTab:SetShown(canManage)
         pvpTab:SetShown(canManage)
         gmTab:SetShown(canManageInvite == true)
@@ -417,6 +428,8 @@ local function build(parent)
         selectSettingsSection("gm")
     end, list)
     gmTab.GuildDBSettingsTab = true
+    dataTab=makeButton(parent,"Data",76,448,-8,function() selectSettingsSection("data") end,list)
+    dataTab.GuildDBSettingsTab=true
     GD.RefreshSettingsSection = function()
         selectSettingsSection(GD.settingsSection or "personal")
     end
@@ -445,6 +458,13 @@ local function build(parent)
     scaleDown:GetFontString():SetFontObject("GameFontNormalLarge")
     scaleUp:GetFontString():SetFontObject("GameFontNormalLarge")
     updateScale()
+
+    check(personalPanel, "Open GuildDB with J (instead of the default guild window)", "guildKey", 12, -286, list)
+    label(appearancePanel, "Holiday effects", 12, -156, "GameFontNormalLarge", list)
+    check(appearancePanel, "Christmas effects (lights and snowfall)", "christmasEffects", 12, -188, list)
+    check(appearancePanel, "Include snowfall when Christmas effects are on", "winterSnow", 12, -218, list)
+    label(appearancePanel, "Turning off Christmas effects hides both the lights and snow.", 12, -252, "GameFontDisableSmall", list)
+    check(appearancePanel, "Reduce interface animations", "reduceMotion", 12, -292, list)
 
     local openAppearanceMenu
     label(appearancePanel, "Accent color", 12, -14, "GameFontNormal", list)
@@ -560,8 +580,8 @@ local function build(parent)
         menu:Hide()
         GD:ResetAppearance()
     end, list)
-    label(personalPanel, "Data", 12, -280, "GameFontNormalLarge", list)
-    makeButton(personalPanel, "Re-sync now", 120, 12, -310, function()
+    label(dataPanel, "Data and synchronization", 12, -10, "GameFontNormalLarge", list)
+    makeButton(dataPanel, "Re-sync now", 120, 12, -42, function()
         local _, message = GD:RequestSync()
         print("GuildDB: " .. tostring(message))
     end, list)
@@ -571,8 +591,19 @@ local function build(parent)
             for _ in pairs(bucket) do records = records + 1 end
         end
     end
-    label(personalPanel, ("Stored records: %d"):format(records), 12, -350, "GameFontDisableSmall", list)
-    local featureStatus = label(personalPanel, "", 12, -372, "GameFontDisableSmall", list)
+    label(dataPanel, ("Stored records: %d"):format(records), 12, -82, "GameFontDisableSmall", list)
+    local featureStatus = label(dataPanel, "", 12, -104, "GameFontDisableSmall", list)
+    local syncDetails=label(dataPanel,"",12,-140,"GameFontHighlightSmall",list)
+    syncDetails:SetWidth(520)
+    syncDetails:SetWordWrap(true)
+    syncDetails.update=function() syncDetails:SetText(GD.GetSyncDetails and GD:GetSyncDetails() or "Starting sync...") end
+    makeButton(dataPanel,"Export backup",140,12,-300,function() GD:ShowGuildBackupExport() end,list)
+    local restore=makeButton(dataPanel,"Restore backup",140,164,-300,function() GD:ShowGuildBackupRestore() end,list)
+    restore.update=function() restore:SetEnabled(GD.CanManageGuildInvite and GD:CanManageGuildInvite() or false) end
+    makeButton(dataPanel,"Recovery copy",140,316,-300,function() GD:ShowGuildBackupExport(true) end,list)
+    local backupHint=label(dataPanel,"Backups contain this guild's local snapshot. Only the guild master can restore.\nRestores keep a recovery copy; they do not force a guild-wide rollback.",12,-342,"GameFontDisableSmall",list)
+    backupHint:SetWidth(520)
+    backupHint:SetWordWrap(true)
     featureStatus.update = function()
         featureStatus:SetText(not GD.guildName and "Guild tabs: join a guild to sync." or
             (GD:HasGuildFeatureSettings() and "Guild tabs: saved guild settings loaded." or "Guild tabs: waiting for guild settings..."))
@@ -688,7 +719,7 @@ local function build(parent)
     end
     pvpPanel.update = updatePvpRanks
 
-    makeButton(personalPanel, "Reset personal settings", 172, 12, -390, function()
+    makeButton(personalPanel, "Reset personal settings", 172, 12, -342, function()
         GD:ConfirmAction("Reset personal settings?", "Restore all your personal preferences, including appearance, scale, popups, minimap and location sharing, to their defaults.", function()
             for key, value in pairs(defaults) do GD:SetSetting(key, value) end
             updateScale()

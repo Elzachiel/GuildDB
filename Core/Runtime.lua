@@ -3,6 +3,18 @@ local ADDON, GD = ...
 _G.GuildDB = GD
 
 GD.version = "0.3.0"
+-- Report the version of the installed addon, not an independently maintained
+-- runtime label. Older packages can have mismatched TOC and Lua version fields.
+function GD:RefreshInstalledVersion()
+    local getMetadata = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
+    if type(getMetadata) ~= "function" then return self.version end
+    local ok, installed = pcall(getMetadata, ADDON, "Version")
+    if ok and type(installed) == "string" and #installed <= 32 and installed:match("^[%w%.%-]+$") then
+        self.version = installed
+    end
+    return self.version
+end
+GD:RefreshInstalledVersion()
 -- New-member tracking begins with this release; keep this anchor on later bumps.
 GD.recentJoinsVersion = "0.1.88"
 GD.recentJoinsStart = 1795285809
@@ -71,6 +83,7 @@ GD.fragments = {}
 GD.sendQueue = {}
 GD.liveQueue = {}
 GD.historyQueue = {}
+GD.presenceQueue = {}
 GD.nextSend = 0
 GD.sendTokens = 8
 GD.sendTokenAt = 0
@@ -93,6 +106,7 @@ function GD:GetSyncStatus()
 end
 
 function GD:SetSyncStatus(state, peer)
+    if state=="current" then self.lastSuccessfulSyncAt=time(); self.lastSuccessfulSyncGuild=self.guildKey end
     self.syncStatus = { state = state, peer = peer,
         completedAt = state == "current" and time() or nil }
     if self.RefreshSyncIndicator then self:RefreshSyncIndicator() end
@@ -116,6 +130,15 @@ end
 
 function GD:Enqueue(payload, lowPriority, urgent)
     local kind = payload:match("^([A-Z]+)|")
+    -- Tiny discovery packets must not wait behind fragmented feature snapshots.
+    -- Keep one current packet per kind; a delayed request replaces a heartbeat.
+    if urgent and not lowPriority and (kind == "V" or kind == "H") and #payload <= 255 then
+        for index, queued in ipairs(self.presenceQueue) do
+            if queued:match("^([A-Z]+)|") == kind then self.presenceQueue[index] = payload; return end
+        end
+        table.insert(self.presenceQueue, kind == "V" and 1 or #self.presenceQueue + 1, payload)
+        return
+    end
     local live = urgent and not lowPriority and kind and (kind:match("^DK[A-Z]+$") or kind == "MP" or kind == "PT")
     if live then
         self.liveQueue = self.liveQueue or {}
@@ -139,6 +162,7 @@ end
 
 function GD:GetAddonSendQueue()
     local live = self.liveQueue and #self.liveQueue > 0
+    if not live and #self.presenceQueue > 0 then return self.presenceQueue, 3 end
     return live and self.liveQueue or #self.sendQueue > 0 and self.sendQueue or self.historyQueue, live and 1 or 3
 end
 
@@ -309,6 +333,15 @@ function GD:GetAddonVersion(name)
     return record and record.version
 end
 
+-- The roster's version column is current-session evidence only. Keep cached
+-- versions available through GetAddonVersion for the last-report detail, but
+-- never present an old saved build as the member's currently running version.
+function GD:GetAddonVersionLabel(name)
+    local live = self:GetLiveAddonVersion(name)
+    if live then return live end
+    return self:GetAddonVersion(name) and "?" or "-"
+end
+
 function GD:RequestPresence()
     if not self.bucket then return false end
     local now = GetTime and GetTime() or 0
@@ -317,7 +350,18 @@ function GD:RequestPresence()
     self.lastPresenceRequest = now
     self.presenceRequestPending = true
     self.nextPresence = 0
+    self.presenceDiscovery = { nextRetry = now + 4, retries = 0, expires = now + 16 }
+    self:QueueUIRefresh()
     return true
+end
+
+local function missingOnlineVersions()
+    if not GetNumGuildMembers or not GetGuildRosterInfo then return true end
+    for index = 1, GetNumGuildMembers(true) do
+        local name, _, _, _, _, _, _, _, online = GetGuildRosterInfo(index)
+        if name and online and not GD:GetLiveAddonVersion(name) then return true end
+    end
+    return false
 end
 
 local function cleanupPresence(now)
@@ -341,6 +385,7 @@ local function ensureBucket()
     if not IsInGuild or not IsInGuild() then
         GD.guildName, GD.bucket = nil, nil
         GD.guildKey, GD.addonPresence, GD.guildSession = nil, {}, nil
+        GD.presenceQueue, GD.presenceDiscovery = {}, nil
         GD.activeSync, GD.syncRequests, GD.syncOffers, GD.syncServed = nil, {}, {}, {}
         GD:SetSyncStatus("waiting")
         GD.lastPresenceRequest, GD.presenceRequestPending = nil, nil
@@ -357,6 +402,7 @@ local function ensureBucket()
     local changedGuild = GD.guildKey ~= key
     if changedGuild then
         GD.addonPresence = {}
+        GD.presenceQueue, GD.presenceDiscovery = {}, nil
         GD.activeSync, GD.syncRequests, GD.syncOffers, GD.syncServed = nil, {}, {}, {}
         GD:SetSyncStatus("waiting")
     end
@@ -557,8 +603,9 @@ local function receiveSyncComplete(id, sender)
     end
 end
 
-local function recordPresence(sender, version, character)
+local function recordPresence(sender, version, character, source)
     if not sender or #sender > 100 or not version or #version > 32 then return end
+    local wireSender = sender
     -- Forever may supply only the first part of a two-part character name as
     -- the chat sender. New presence packets carry the complete character name.
     if character and #character > 0 and #character <= 100 then
@@ -569,7 +616,7 @@ local function recordPresence(sender, version, character)
     sender = resolvePresenceName(sender)
     local now = GetTime and GetTime() or 0
     local known = GD:GetLiveAddonVersion(sender)
-    GD.addonPresence[sender] = { version = version, seen = now }
+    GD.addonPresence[sender] = { version = version, seen = now, sender = wireSender, source = source or "legacy heartbeat" }
     GD:RememberAddonVersion(sender, version)
     GD.lastPresenceName = sender
     if not known and not samePlayer(sender, GD:PresenceName()) then
@@ -581,11 +628,15 @@ local function recordPresence(sender, version, character)
     GD:QueueUIRefresh()
 end
 
+function GD:ObserveAddonVersion(name, version)
+    recordPresence(name, version, nil, "DKP readiness reply")
+end
+
 local function receivePayload(payload, sender)
     local version, character, request = payload:match("^V|([%w%.%-]+)|([^|]+)|([01])$")
     if version then
         character = GD:Decode(character)
-        recordPresence(sender, version, character)
+        recordPresence(sender, version, character, "named heartbeat")
         if request == "1" and not samePlayer(character, GD:PresenceName()) then
             -- Replies use request=0, so discovery cannot create a reply loop.
             local now = GetTime and GetTime() or 0
@@ -605,7 +656,7 @@ local function receivePayload(payload, sender)
         local completeId = payload:match("^K|([^|]+)$")
         if requestId then receiveSyncRequest(requestId, sender); return end
         if offerId then
-            recordPresence(sender, offerVersion)
+            recordPresence(sender, offerVersion, nil, "sync offer")
             receiveSyncOffer(offerId, sender)
             return
         end
@@ -683,6 +734,29 @@ GD:RegisterCommand("version", function()
     print(chatPrefix .. "Installed version: |cffffd100v" .. GD.version .. "|r")
 end)
 
+GD:RegisterCommand("versions", function()
+    print(chatPrefix .. "Local runtime: " .. GD.version .. "; identity: " .. GD:PresenceName())
+    local names = {}
+    for _, member in ipairs(GD.roster or {}) do names[#names + 1] = member.name end
+    table.sort(names)
+    local now = GetTime()
+    for _, name in ipairs(names) do
+        local evidence, newest
+        for resolved, report in pairs(GD.addonPresence) do
+            if peerNameKey(resolved) == peerNameKey(name) and (not newest or report.seen > newest) then
+                newest = report.seen
+                evidence = "received " .. report.version .. " from " .. (report.sender or resolved)
+                    .. " via " .. (report.source or "heartbeat") .. " " .. math.floor(now - report.seen) .. "s ago"
+            end
+        end
+        local saved = GD:GetAddonVersion(name)
+        print(GD:Display(name) .. ": displayed " .. GD:GetAddonVersionLabel(name) .. "; "
+            .. (evidence or (saved and ("saved report " .. saved .. "; no recent reply") or "no report")))
+    end
+    print(chatPrefix .. "Requesting fresh version replies. Run /gd versions again in 10 seconds to inspect them.")
+    GD:RequestPresence()
+end)
+
 local function slashCommand(message)
     local command, rest = message:match("^(%S*)%s*(.-)$")
     command = (command or ""):lower()
@@ -730,6 +804,19 @@ frame:SetScript("OnUpdate", function(_, elapsed)
         if IsInGuild and IsInGuild() and ensureBucket() then requestGuildRoster() end
     end
     cleanupPresence(now)
+    local discovery = GD.presenceDiscovery
+    if discovery and (now >= discovery.nextRetry or now >= discovery.expires) then
+        if now >= discovery.expires or not missingOnlineVersions() then
+            GD.presenceDiscovery = nil
+            GD:QueueUIRefresh()
+        elseif discovery.retries < 2 then
+            discovery.retries = discovery.retries + 1
+            discovery.nextRetry = now + 6
+            GD.presenceRequestPending, GD.nextPresence = true, 0
+        else
+            discovery.nextRetry = discovery.expires
+        end
+    end
     -- Guild addon messages share a per-prefix server allowance. Match GuildHQ's
     -- burst + steady refill pacing so a sync queue doesn't outrun that limit.
     if GD.sendTokenAt == 0 then GD.sendTokenAt = now end
@@ -768,11 +855,13 @@ frame:SetScript("OnEvent", function(_, event, ...)
     if event == "ADDON_LOADED" then
         local name = ...
         if name ~= ADDON then return end
+        GD:RefreshInstalledVersion()
         GDB = type(GDB) == "table" and GDB or {}
         GDB.guilds = type(GDB.guilds) == "table" and GDB.guilds or {}
         registerPrefix()
     elseif event == "PLAYER_LOGIN" then
         GD.playerLoggedIn = true
+        GD:RefreshInstalledVersion()
         GD:PrintWelcome()
         registerPrefix()
         ensureBucket()

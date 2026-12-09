@@ -13,8 +13,11 @@ Libs/HereBeDragons/HereBeDragons-2.0.lua
 Libs/HereBeDragons/HereBeDragons-Pins-2.0.lua
 
 Core/Runtime.lua
+Core/DisplayColors.lua
 Features/GuildBank.lua
 Features/Profiles.lua
+Features/CharacterSheet.lua
+Features/GearInspect.lua
 Features/Map.lua
 Features/Announcements.lua
 Features/Events.lua
@@ -46,5 +49,22 @@ Features/Unread.lua
 Features/RosterFilters.lua
 Features/RosterActions.lua
 Features/GuildEmblem.lua
+UI/ItemResolver.lua
+UI/Motion.lua
 UI/Main.lua
+UI/QuickFind.lua
 Features/Home.lua
+Features/Community.lua
+UI/Community.lua
+Features/RecipeCatalog.lua
+Features/RecipeMaterials.lua
+Features/Recipes.lua
+Features/RecipeSync.lua
+Features/Crafters.lua
+UI/WorkshopRecipes.lua
+UI/RecipeDetails.lua
+Features/DataTools.lua
+UI/HomePlanner.lua
+UI/HomeCompany.lua
+UI/MemberTabs.lua
+UI/Workspace.lua

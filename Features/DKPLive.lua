@@ -274,4 +274,5 @@ GD:RegisterDKPRecordHandler("DKRS", function(recordID, ts, author, content, send
     local enabled, version = content:match("^([01])|([%w%.%-]+)$")
     if not member or not version or #version > 30 then return end
     member.enabled, member.version, member.received = enabled == "1", version, clock()
+    GD:ObserveAddonVersion(canonical, version)
 end, 40)

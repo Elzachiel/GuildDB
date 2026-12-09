@@ -141,7 +141,7 @@ function GD:RefreshDiscordInviteButton()
     if button then
         self:StyleButton(button, "primary")
         local configured = self:GetGuildDiscordInvite() ~= ""
-        button:SetText(configured and "Join Guild Discord" or "Discord Not Set")
+        button:SetText(configured and "Discord" or "No Discord")
         button:SetEnabled(configured)
     end
     local dialog = self.discordInviteDialog

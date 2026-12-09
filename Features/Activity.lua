@@ -45,7 +45,7 @@ function GD:RecordGuildActivity(id, ts, author, kind, value, profession, broadca
     self:RecordGuildAchievement(id, ts, author, kind, value, profession)
     trim()
     if broadcast then self:SendRecord("AV", id, ts, author, payload(record)) end
-    if self.RefreshUI and self.activeTab == "Guild Achievements" then self:RefreshUI() end
+    self:QueueUIRefresh()
     return true
 end
 
@@ -309,7 +309,7 @@ function GD:RefreshActivity()
             detail = "Recorded by " .. record.by .. (record.details ~= "" and (" - " .. record.details) or "")
             icon = "Interface/Icons/INV_Misc_GroupLooking"
         elseif record.kind == "L" then
-            title = record.by .. " reached level " .. record.value .. "!"
+            title = self:ClassText(record.by) .. " reached " .. self:LevelText("level " .. record.value) .. "!"
             detail = item.award and (record.value == 60 and "Level 60 achieved" or "Level milestone") or "Level-up"
             icon = "Interface/Icons/Achievement_Level_" .. record.value
         else

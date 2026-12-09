@@ -106,7 +106,7 @@ function GD:CreateDKPItemPreview(parent, item, fallback, showPrice)
         local info = GD:GetDKPItemAppearance(item, fallback)
         preview.link = info.link; preview.name:SetText(info.name); preview.name:SetTextColor(info.r, info.g, info.b)
         local price = showPrice and GD:GetDKPStartingBid(item)
-        preview.rarity:SetText(info.rarity .. (showPrice and (price and (" | Guild minimum: " .. price .. " DKP") or " | Guild price unavailable") or ""))
+        preview.rarity:SetText(info.rarity .. (showPrice and (price and (" | Guild minimum: " .. GD:DKPText(price .. " DKP")) or " | Guild price unavailable") or ""))
         preview.rarity:SetTextColor(info.r, info.g, info.b); preview.icon:SetTexture(info.icon)
         preview:SetBackdropColor(unpack(GD:GetAppearanceColors().panel)); preview:SetBackdropBorderColor(info.r, info.g, info.b, 1)
         local accent = GD:GetAppearanceColors().accent
@@ -208,7 +208,7 @@ function GD:ShowDKPAuctionQueue()
         local info = self:GetDKPItemAppearance(entry.item, entry.label)
         r.entryID, r.link = entry.id, info.link; r.texture:SetTexture(info.icon)
         r.name:SetText(index .. ". " .. info.name); r.name:SetTextColor(info.r, info.g, info.b)
-        r.detail:SetText(entry.minimum .. " DKP | +" .. entry.increment .. " | " .. entry.duration .. " sec"); r.detail:SetTextColor(unpack(colors.text))
+        r.detail:SetText(GD:DKPText(entry.minimum .. " DKP") .. " | " .. GD:DKPText("+" .. entry.increment) .. " | " .. entry.duration .. " sec"); r.detail:SetTextColor(unpack(colors.text))
         r.up:SetEnabled(index > 1); r.down:SetEnabled(index < #queue)
         for _, c in ipairs({r.up, r.down, r.remove}) do self:StyleButton(c) end
         r:Show()
@@ -438,8 +438,7 @@ function GD:ShowDKPReadiness()
             for _, member in ipairs(members) do
                 count = count + 1
                 if member.received then received = received + 1 end
-                local status = member.received and ((member.enabled and "DKP enabled" or "|cffff7777DKP disabled|r") .. " | v" .. member.version
-                    .. (member.version ~= GD.version and " | |cffffcc66Different version|r" or ""))
+                local status = member.received and ((member.enabled and "DKP enabled" or "|cffff7777DKP disabled|r") .. " | v" .. member.version)
                     or (now - check.started > 10 and "No response (older addon, missing addon or delayed connection)" or "Waiting for response...")
                 lines[#lines + 1] = GD:DKPCharacterText(member.name) .. "\n" .. status .. "\n"
             end
@@ -1081,11 +1080,11 @@ function GD:RefreshDKPAuctionPopup()
     popup.item:SetText(itemInfo.name); popup.icon:SetTexture(itemInfo.icon)
     local remaining = self:GetDKPAuctionRemaining(r)
     local status = self:GetDKPAuctionStatus(r)
-    popup.status:SetText("Minimum " .. a.minimum .. " | Increase " .. a.increment .. " | Host: " .. self:DKPCharacterText(a.owner))
+    popup.status:SetText("Minimum " .. self:DKPText(a.minimum) .. " | Increase " .. self:DKPText(a.increment) .. " | Host: " .. self:DKPCharacterText(a.owner))
     updateTimer(popup.timer, r)
     self:StyleSurface(popup.leaderCard)
-    popup.leader:SetText(a.status == "AWARDED" and ("Winner: " .. self:DKPCharacterText(a.winner) .. " - " .. a.cost .. " DKP (" .. a.spec .. ")")
-        or (leading and ("Leading: " .. self:DKPCharacterText(leading.member) .. " - " .. leading.amount .. " DKP (" .. leading.spec .. ")") or "No bids yet."))
+    popup.leader:SetText(a.status == "AWARDED" and ("Winner: " .. self:DKPCharacterText(a.winner) .. " - " .. self:DKPText(a.cost .. " DKP") .. " (" .. a.spec .. ")")
+        or (leading and ("Leading: " .. self:DKPCharacterText(leading.member) .. " - " .. self:DKPText(leading.amount .. " DKP") .. " (" .. leading.spec .. ")") or "No bids yet."))
     local available = self:GetDKPAvailable(self:PlayerName(), r.id)
     local yourBid, account = nil, key(self:GetDKPAccount(self:PlayerName()))
     for _, bid in ipairs(bids) do if key(self:GetDKPAccount(bid.member)) == account then yourBid = bid; break end end
@@ -1098,7 +1097,7 @@ function GD:RefreshDKPAuctionPopup()
     elseif status == "AWARDED" then
         ownState = key(self:GetDKPAccount(a.winner)) == account and ("You won: " .. a.cost .. " DKP") or "Auction awarded"
     end
-    popup.available:SetText("Available: " .. available .. " DKP  |  " .. ownState)
+    popup.available:SetText("Available: " .. self:DKPText(available .. " DKP") .. "  |  " .. ownState)
     local nextBid = self:GetDKPNextBid(r.id, popup.specValue)
     local maximum = math.min(available, 1000000)
     popup.quickOffset = math.min(popup.quickOffset or 0, math.max(0, math.floor((maximum - nextBid) / a.increment)))
@@ -1127,7 +1126,7 @@ function GD:RefreshDKPAuctionPopup()
         local class = classColors[key(bid.member)]
         if class then row.name:SetTextColor(class.r, class.g, class.b) else row.name:SetTextColor(unpack(colors.text)) end
         row.spec:SetText(bid.spec); row.amount:SetText(tostring(bid.amount))
-        row.spec:SetTextColor(unpack(colors.muted)); row.amount:SetTextColor(unpack(index == 1 and colors.accent or colors.text))
+        row.spec:SetTextColor(unpack(colors.muted)); row.amount:SetTextColor(unpack(self.DisplayColors.dkp))
         row.background:SetColorTexture(unpack(index == 1 and colors.alternate or colors.panel)); row:Show()
     end
     for index = #bids + 1, #popup.bidRows do popup.bidRows[index]:Hide() end
@@ -1183,7 +1182,7 @@ function GD:RefreshDKPAuctionPopup()
     popup.item:GetFontString():SetTextColor(itemInfo.r, itemInfo.g, itemInfo.b)
     for _, text in ipairs({ popup.status, popup.available, popup.feedback, popup.bidderColumns, popup.specHeader, popup.amountHeader }) do text:SetTextColor(unpack(colors.text)) end
     popup.leader:SetTextColor(unpack(colors.accent)); popup.bidderHeader:SetTextColor(unpack(colors.accent))
-    popup.amount:SetBackdropColor(unpack(colors.panel)); popup.amount:SetTextColor(unpack(colors.text)); popup.amount:SetGuildDBFocusState(popup.amount:HasFocus())
+    popup.amount:SetBackdropColor(unpack(colors.panel)); popup.amount:SetTextColor(unpack(self.DisplayColors.dkp)); popup.amount:SetGuildDBFocusState(popup.amount:HasFocus())
     if not live and (popup.wasLive or not popup.manual) then
         popup.wasLive = false; popup.manual = false; popup:Hide(); return
     end
@@ -1492,7 +1491,7 @@ function GD:RefreshDKPWorkspace(panel)
     local counts = { Raids = "raids", Officer = officerLoot and "purchases" or "adjustments" }
     local summary = section == "Auctions" and (#self:GetDKPSystemRecords("DKU") .. " auctions saved")
         or (#rows .. " " .. (counts[section] or "entries"))
-    panel.summary:SetText("Your DKP: " .. self:GetDKPBalance(self:PlayerName()) .. "  |  " .. summary)
+    panel.summary:SetText("Your DKP: " .. self:DKPText(self:GetDKPBalance(self:PlayerName())) .. "  |  " .. summary)
     if section == "Officer" then panel.summary:SetText(panel.summary:GetText() .. "  |  " .. self:GetDKPPendingDeliveryCount() .. " pending deliveries") end
     if section == "Auctions" and officer then
         local entry = self:GetDKPAuctionQueue()[1]
@@ -1501,7 +1500,7 @@ function GD:RefreshDKPWorkspace(panel)
             local nextItem = area.nextItem
             nextItem:ClearAllPoints(); nextItem:SetPoint("TOPLEFT", 0, self:GetDKPActiveAuction() and -146 or -90); nextItem:SetPoint("TOPRIGHT", 0, self:GetDKPActiveAuction() and -146 or -90)
             nextItem.icon:SetTexture(info.icon); nextItem.link = info.link
-            nextItem.text:SetText("Next in your queue: " .. info.name .. "\n" .. entry.minimum .. " DKP minimum | " .. entry.duration .. " sec")
+            nextItem.text:SetText("Next in your queue: " .. info.name .. "\n" .. self:DKPText(entry.minimum .. " DKP") .. " minimum | " .. entry.duration .. " sec")
             nextItem.text:SetTextColor(info.r, info.g, info.b); nextItem:SetBackdropColor(unpack(colors.alternate)); nextItem:SetBackdropBorderColor(unpack(colors.muted)); nextItem:Show()
             scrollTop = self:GetDKPActiveAuction() and -202 or -144
         end
@@ -1548,7 +1547,7 @@ function GD:RefreshDKPWorkspace(panel)
         if value.amount then
             row.amount:SetText((value.amount > 0 and "+" or "") .. value.amount .. " DKP")
             local tone = value.amount < 0 and { 1, 0.4, 0.4 } or { 0.35, 0.9, 0.6 }
-            row.amount:SetTextColor(unpack(tone)); row.stripe:SetColorTexture(unpack(tone))
+            row.amount:SetTextColor(unpack(self.DisplayColors.dkp)); row.stripe:SetColorTexture(unpack(tone))
         end
         row.title:SetText(value.title); row.detail:SetText(value.detail); row.callback = value.action
         row.title:SetTextColor(unpack(value.color or colors.accent)); row.detail:SetTextColor(unpack(colors.text))

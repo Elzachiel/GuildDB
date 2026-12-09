@@ -9,7 +9,11 @@ end
 local function snapshot(tab)
     local bucket, result = GD.bucket, {}
     if not bucket then return result end
-    if tab == "Events" then
+    if tab == "Announcements" then
+        for _, post in ipairs(bucket.announcements or {}) do result[post.id] = revision(post) end
+    elseif tab == "Member Board" and GD.GetCommunityPosts then
+        for _, post in ipairs(GD:GetCommunityPosts()) do result[post.id] = revision(post) end
+    elseif tab == "Events" then
         for _, event in ipairs(GD:GetUpcomingEvents()) do
             if event.id and not event.preview then
                 result[event.id] = revision(event)
@@ -31,7 +35,7 @@ local function snapshot(tab)
     return result
 end
 
-local tracked = { Events = true, ["Guild Info"] = true, Polls = true }
+local tracked = { Events = true, ["Guild Info"] = true, Polls = true, ["Member Board"] = true, Announcements = true }
 
 local function receipts()
     if not GD.bucket then return end
@@ -42,6 +46,7 @@ local function receipts()
 end
 
 function GD:GetTabUnreadCount(tab, recordId)
+    if tab == "Chat" and self.GetCommunityChatUnread then return self:GetCommunityChatUnread() end
     if not tracked[tab] then return 0 end
     local seen = receipts()
     if not seen then return 0 end
@@ -53,6 +58,7 @@ function GD:GetTabUnreadCount(tab, recordId)
 end
 
 function GD:UpdateUnreadState(active)
+    if active == "Chat" and self.MarkCommunityChatRead and self.frame and self.frame:IsShown() then self:MarkCommunityChatRead() end
     -- Background refreshes run even while the window is hidden. Only content
     -- displayed in a visible section counts as read.
     if not tracked[active] or not self.frame or not self.frame:IsShown() then return end

@@ -392,16 +392,17 @@ local function layoutHome(home, width)
     local postsWidth = math.floor(available * 0.60)
     home.posts:SetWidth(postsWidth)
     home.joins:SetWidth(available - postsWidth)
+    home.motd:SetWidth(postsWidth)
+    if home.planner then home.planner:SetWidth(available - postsWidth) end
 end
 
 local function buildHome(frame)
     local home = CreateFrame("Frame", nil, frame.detailPanel)
     home:SetAllPoints()
-    home.motd = box(home, "Message of the day")
+    home.motd = box(home, "Guild message")
     home.motd:SetPoint("TOPLEFT", GD.UI.padding, -GD.UI.padding)
-    home.motd:SetPoint("TOPRIGHT", -GD.UI.padding, -GD.UI.padding)
-    home.motd:SetHeight(192)
-    home.motd.kicker = label(home.motd, "FROM YOUR GUILD", "GameFontDisableSmall")
+    home.motd:SetHeight(150)
+    home.motd.kicker = label(home.motd, "TODAY IN YOUR GUILD", "GameFontDisableSmall")
     home.motd.kicker:SetPoint("TOPLEFT", GD.UI.cardPadding, -14)
     home.motd.accent = home.motd:CreateTexture(nil, "ARTWORK")
     home.motd.accent:SetPoint("TOPLEFT", 1, -1)
@@ -413,11 +414,11 @@ local function buildHome(frame)
     home.motd.scroll:ClearAllPoints()
     home.motd.scroll:SetPoint("TOPLEFT", GD.UI.cardPadding, -80)
     home.motd.scroll:SetPoint("BOTTOMRIGHT", -30, GD.UI.cardPadding)
-    home.posts = box(home, "Announcements")
-    home.posts:SetPoint("TOPLEFT", home.motd, "BOTTOMLEFT", 0, -12)
+    home.posts = box(home, "Guild updates")
+    home.posts:SetPoint("TOPLEFT", GD.UI.padding, -304)
     home.posts:SetPoint("BOTTOMLEFT", GD.UI.padding, GD.UI.padding)
     home.joins = box(home, "Recently joined")
-    home.joins:SetPoint("TOPRIGHT", home.motd, "BOTTOMRIGHT", 0, -12)
+    home.joins:SetPoint("TOPRIGHT", -GD.UI.padding, -304)
     home.joins:SetPoint("BOTTOMRIGHT", -GD.UI.padding, GD.UI.padding)
     home:SetScript("OnSizeChanged", function(_, width)
         layoutHome(home, width)
@@ -431,7 +432,7 @@ local function buildHome(frame)
     end)
     home.edit.GuildDBTextOnly = true
     home.edit:SetPoint("TOPRIGHT", -GD.UI.cardPadding, -GD.UI.cardPadding)
-    home.newPost = button(home.posts, "New post", 86, function() announcementForm() end)
+    home.newPost = button(home.posts, "Post update", 94, function() announcementForm() end)
     home.newPost:SetPoint("TOPRIGHT", -GD.UI.cardPadding, -GD.UI.cardPadding)
     home.motd.title:ClearAllPoints()
     home.motd.title:SetPoint("TOPLEFT", GD.UI.cardPadding, -36)
@@ -446,6 +447,7 @@ local function buildHome(frame)
     home.joinText:SetPoint("TOPLEFT", 2, -2)
     home.joinText:SetPoint("TOPRIGHT", -2, -2)
     home.rows = {}
+    if GD.BuildHomePlanner then GD:BuildHomePlanner(home) end
     frame.home = home
     return home
 end
@@ -460,10 +462,8 @@ function GD:RefreshHomeAppearance()
         panel.title:SetTextColor(unpack(colors.text))
         panel.rule:SetColorTexture(colors.border[1], colors.border[2], colors.border[3], 0.8)
     end
-    home.motd:SetBackdropColor(colors.alternate[1] * 0.94 + colors.accent[1] * 0.06,
-        colors.alternate[2] * 0.94 + colors.accent[2] * 0.06,
-        colors.alternate[3] * 0.94 + colors.accent[3] * 0.06, colors.alternate[4] or 1)
-    home.motd.accent:SetColorTexture(unpack(colors.accent))
+    -- Use the same surface as the other Home cards, without an accent tint.
+    home.motd.accent:Hide()
     home.motd.kicker:SetTextColor(unpack(colors.accent))
     for _, text in ipairs({ home.motdText, home.joinText }) do
         text:SetTextColor(colors.text[1], colors.text[2], colors.text[3])
@@ -512,7 +512,7 @@ function GD:RefreshHome()
         if color then
             name = ("|cff%02x%02x%02x%s|r"):format(math.floor(color.r * 255 + 0.5), math.floor(color.g * 255 + 0.5), math.floor(color.b * 255 + 0.5), name)
         end
-        local levelText = tonumber(member.level) and tonumber(member.level) > 0 and ("Level " .. member.level) or "Level unknown"
+        local levelText = self:LevelText(tonumber(member.level) and tonumber(member.level) > 0 and ("Level " .. member.level) or "Level unknown")
         lines[#lines + 1] = name .. " - " .. levelText .. (member.joined and "\nJoined " or "\nFirst seen ") .. date("%b %d, %I:%M %p", member.ts)
     end
     home.joinText:SetText(#lines > 0 and table.concat(lines, "\n\n") or "No recent joins yet.")
@@ -571,4 +571,7 @@ function GD:RefreshHome()
     home.empty:SetShown(#posts == 0)
     home.posts.content:SetHeight(math.max(100, y))
     self:RefreshHomeAppearance()
+    if self.RefreshHomeCommunity then self:RefreshHomeCommunity(home) end
+    if self.RefreshHomePlanner then self:RefreshHomePlanner(home) end
+    if self.RefreshHomeCompany then self:RefreshHomeCompany(home) end
 end
