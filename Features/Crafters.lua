@@ -1,5 +1,7 @@
 -- Workshop directory, using only professions members have shared in profiles.
 local _, GD = ...
+local professionIcons={Alchemy="Trade_Alchemy",Blacksmithing="Trade_BlackSmithing",Enchanting="Trade_Engraving",Engineering="Trade_Engineering",Herbalism="Trade_Herbalism",Leatherworking="Trade_LeatherWorking",Mining="Trade_Mining",Skinning="INV_Misc_Pelt_Wolf_01",Tailoring="Trade_Tailoring",Cooking="INV_Misc_Food_15",Fishing="Trade_Fishing",["First Aid"]="Spell_Holy_SealOfSacrifice"}
+local professionGroups={Alchemy=1,Blacksmithing=1,Enchanting=1,Engineering=1,Leatherworking=1,Tailoring=1,Herbalism=2,Mining=2,Skinning=2,Cooking=3,["First Aid"]=3,Fishing=3}
 GD:RegisterTab("Crafters", function() return "" end)
 
 function GD:GetCrafterDirectory(query, profession, onlineOnly)
@@ -64,16 +66,17 @@ local function build(frame)
     local panel = CreateFrame("Frame", nil, frame.detailPanel)
     panel:SetAllPoints()
     panel.rows, panel.professionButtons, panel.profession = {}, {}, "All"
+    panel.recipeMode=true
     panel.title = text(panel, "GameFontNormalLarge")
-    panel.title:SetPoint("TOPLEFT", 16, -16)
+    panel.title:SetPoint("TOPLEFT", 190, -16)
     panel.title:SetText("Made by your guild")
     panel.summary = text(panel)
-    panel.summary:SetPoint("TOPLEFT", 16, -44)
-    panel.summary:SetPoint("TOPRIGHT", -16, -44)
+    panel.summary:SetPoint("TOPLEFT", 190, -44)
+    panel.summary:SetPoint("TOPRIGHT", -288, -44)
     panel.summary:SetHeight(18)
     panel.search = CreateFrame("EditBox", nil, panel, "BackdropTemplate")
     panel.search:SetPoint("TOPLEFT", 190, -76)
-    panel.search:SetPoint("TOPRIGHT", -152, -76)
+    panel.search:SetPoint("TOPRIGHT", -418, -76)
     panel.search:SetHeight(28)
     panel.search:SetAutoFocus(false)
     panel.search:SetMaxLetters(80)
@@ -92,18 +95,21 @@ local function build(frame)
         panel.onlineOnly = not panel.onlineOnly
         GD:RefreshUI()
     end)
-    panel.online:SetPoint("TOPRIGHT", -16, -76)
+    panel.online:SetPoint("TOPRIGHT", -282, -76)
     panel.hint = text(panel)
-    panel.hint:SetPoint("BOTTOMLEFT", 16, 16)
-    panel.hint:SetPoint("BOTTOMRIGHT", -16, 16)
+    panel.hint:SetPoint("BOTTOMLEFT", 190, 16)
+    panel.hint:SetPoint("BOTTOMRIGHT", -282, 16)
     panel.hint:SetText("Search by member or profession. Ranks are shared profile data, not a guarantee of known recipes.")
     panel.scroll = CreateFrame("ScrollFrame", nil, panel)
     panel.scroll:SetPoint("TOPLEFT", 190, -116)
-    panel.scroll:SetPoint("BOTTOMRIGHT", -32, 46)
+    panel.scroll:SetPoint("BOTTOMRIGHT", -298, 46)
     panel.child = CreateFrame("Frame", nil, panel.scroll)
     panel.child:SetSize(100, 100)
     panel.scroll:SetScrollChild(panel.child)
     panel.scroll:SetScript("OnSizeChanged", function(_, width) panel.child:SetWidth(math.max(100, width)) end)
+    panel.scroll:HookScript("OnVerticalScroll",function()
+        if panel:IsShown() and not panel.recipeMode and not panel.rendering then GD:RefreshCrafters() end
+    end)
     GD:StyleScrollFrame(panel.scroll)
     panel.empty = text(panel.child)
     panel.empty:SetPoint("TOPLEFT", 12, -12)
@@ -111,20 +117,25 @@ local function build(frame)
     panel.empty:SetWordWrap(true)
     frame.crafters = panel
     if GD.SetupWorkshopRecipes then GD:SetupWorkshopRecipes(panel) end
+    if GD.SetupArtisanOrders then GD:SetupArtisanOrders(panel) end
+    panel.professionTitle=text(panel,"GameFontNormal")
+    panel.professionTitle:SetPoint("TOPLEFT",16,-18)
+    panel.professionTitle:SetText("Professions")
     return panel
 end
 
 function GD:RefreshCrafters()
     local frame = self.frame
     local panel = frame.crafters or build(frame)
+    if panel.rendering then return end
+    panel.rendering=true
     for _, element in ipairs({ frame.detailScroll, frame.detailTitle, frame.detailMeta, frame.detailRule, frame.footer }) do element:Hide() end
     panel:Show()
     local colors = self:GetAppearanceColors()
+    if panel.professionTitle then panel.professionTitle:SetTextColor(unpack(colors.text)) end
+    if self.RefreshArtisanOrders then self:RefreshArtisanOrders(panel) end
     local entries, coverage = self:GetCrafterDirectory(panel.search:GetText(), panel.profession, panel.onlineOnly)
     if self.RecipeProfessions then
-        if panel.recipeMode and not panel.recipeMember then
-            for _, name in pairs(self.RecipeProfessions) do coverage[name] = coverage[name] or 0 end
-        end
         for _, member in ipairs(self.roster or {}) do
             for line, record in pairs(self.bucket and self.bucket.recipes[member.name:lower()] or {}) do
                 local name = self.RecipeProfessions[line]
@@ -133,21 +144,43 @@ function GD:RefreshCrafters()
         end
     end
     local choices = { "All" }
+    for name in pairs(professionGroups) do coverage[name]=coverage[name] or 0 end
     for name in pairs(coverage) do choices[#choices + 1] = name end
-    table.sort(choices, function(a, b) if a == "All" then return b ~= "All" end; if b == "All" then return false end; return a < b end)
+    table.sort(choices, function(a, b)
+        if a=="All" then return b~="All" end
+        if b=="All" then return false end
+        local ga,gb=professionGroups[a] or 4,professionGroups[b] or 4
+        if ga~=gb then return ga<gb end
+        return a<b
+    end)
     if panel.profession ~= "All" and not coverage[panel.profession] then
         panel.profession = "All"
         entries = self:GetCrafterDirectory(panel.search:GetText(), nil, panel.onlineOnly)
     end
     panel.title:SetTextColor(unpack(colors.text))
-    panel.summary:SetText(#entries .. " crafters shown / " .. math.max(0, #choices - 1) .. " professions shared")
+    panel.summary:SetText(#entries .. " crafters shown / " .. math.max(0, #choices - 1) .. " professions")
     panel.summary:SetTextColor(unpack(colors.muted))
     panel.hint:SetTextColor(unpack(colors.muted))
     panel.searchHint:SetTextColor(unpack(colors.muted))
     panel.searchHint:SetShown(panel.search:GetText() == "" and not panel.search:HasFocus())
     panel.online:SetText(panel.onlineOnly and "Online only" or "Everyone")
     self:StyleButton(panel.online, panel.onlineOnly and "primary" or nil)
+    local professionY,lastGroup=60,nil
+    panel.professionHeadings=panel.professionHeadings or {}
+    for _,heading in pairs(panel.professionHeadings) do heading:Hide() end
     for i, profession in ipairs(choices) do
+        local group=professionGroups[profession] or 4
+        if profession~="All" and group~=lastGroup then
+            local heading=panel.professionHeadings[group]
+            if not heading then heading=text(panel);panel.professionHeadings[group]=heading end
+            heading:ClearAllPoints()
+            heading:SetPoint("TOPLEFT",18,-professionY)
+            heading:SetText(({"Crafting","Gathering","Secondary","Other"})[group])
+            heading:SetTextColor(unpack(colors.muted))
+            heading:Show()
+            professionY=professionY+18
+            lastGroup=group
+        end
         local item = panel.professionButtons[i]
         if not item then
             item = button(panel, "", 158, function(self)
@@ -160,21 +193,41 @@ function GD:RefreshCrafters()
         end
         item.profession = profession
         item:ClearAllPoints()
-        item:SetPoint("TOPLEFT", 16, -76 - (i - 1) * 30)
+        item:SetPoint("TOPLEFT", 16, -professionY)
+        item:SetHeight(24)
+        professionY=professionY+26
         item:SetText(profession .. (coverage[profession] and (" / " .. coverage[profession]) or ""))
         self:StyleButton(item, panel.profession == profession and "primary" or nil)
+        if not item.professionIcon then
+            item.professionIcon=item:CreateTexture(nil,"ARTWORK")
+            item.professionIcon:SetSize(20,20)
+            item.professionIcon:SetPoint("LEFT",6,0)
+        end
+        item.professionIcon:SetTexture("Interface/Icons/"..(professionIcons[profession] or "INV_Misc_Book_09"))
+        local caption=item:GetFontString()
+        if caption then
+            caption:ClearAllPoints()
+            caption:SetPoint("LEFT",32,0)
+            caption:SetPoint("RIGHT",-6,0)
+            caption:SetJustifyH("LEFT")
+            if profession=="All" then caption:SetText("All professions") end
+        end
         item:Show()
     end
     for i = #choices + 1, #panel.professionButtons do panel.professionButtons[i]:Hide() end
     panel.child:SetWidth(math.max(100, panel.scroll:GetWidth()))
     if self.RefreshWorkshopRecipes then
         self:RefreshWorkshopRecipeControls(panel)
-        if panel.recipeMode then self:RefreshWorkshopRecipes(panel); return end
+        if panel.recipeMode then self:RefreshWorkshopRecipes(panel); panel.rendering=nil; return end
         for _, row in ipairs(panel.recipeRows or {}) do row:Hide() end
         if panel.emptyAction then panel.emptyAction:Hide() end
     end
-    for index, entry in ipairs(entries) do
-        local row = panel.rows[index]
+    local first=math.max(1,math.min(math.floor(panel.scroll:GetVerticalScroll()/96)+1,math.max(1,#entries-math.ceil(panel.scroll:GetHeight()/96)+1)))
+    local used=0
+    for index=first,math.min(#entries,first+math.ceil(panel.scroll:GetHeight()/96)+1) do
+        used=used+1
+        local entry=entries[index]
+        local row = panel.rows[used]
         if not row then
             row = CreateFrame("Frame", nil, panel.child, "BackdropTemplate")
             row:SetBackdrop({ bgFile = "Interface/Buttons/WHITE8X8", edgeFile = "Interface/Buttons/WHITE8X8", edgeSize = 1 })
@@ -196,7 +249,7 @@ function GD:RefreshCrafters()
             end)
             row.whisper:SetPoint("RIGHT", row.profile, "LEFT", -8, 0)
             if GD.SetupCrafterRecipes then GD:SetupCrafterRecipes(panel, row) end
-            panel.rows[index] = row
+            panel.rows[used] = row
         end
         row.entry = entry
         row:ClearAllPoints()
@@ -216,10 +269,11 @@ function GD:RefreshCrafters()
         self:StyleButton(row.profile)
         row:Show()
     end
-    for i = #entries + 1, #panel.rows do panel.rows[i]:Hide() end
-    panel.empty:SetText(not self.bucket and "Join a guild to browse shared professions." or "No matching crafters. Clear your filters, or choose Browse recipes to explore the catalog. Guild-roster professions appear automatically when available.")
+    for i = used + 1, #panel.rows do panel.rows[i]:Hide() end
+    panel.empty:SetText(not self.bucket and "Join a guild to browse shared professions." or "No matching crafters. Clear your filters, or choose Browse recipes to see guild-known recipes. Guild-roster professions appear automatically when available.")
     self:StyleEmptyState(panel.empty)
     panel.empty:SetShown(#entries == 0)
     panel.child:SetHeight(math.max(panel.scroll:GetHeight(), #entries * 96, 80))
     self:StyleScrollFrame(panel.scroll)
+    panel.rendering=nil
 end

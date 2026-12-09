@@ -12,6 +12,13 @@ local function status(name, message)
     GD:QueueUIRefresh()
 end
 function GD:GetGearInspectStatus(name) return messages[key(name)], pending ~= nil and key(pending.name) == key(name) end
+local function gearCount(record)
+    local count=0
+    for slot,item in pairs(record and record.gear or {}) do
+        if slot~=4 and slot~=19 and type(item)=="string" and item:match("^item:%d+") then count=count+1 end
+    end
+    return count
+end
 local function guildMember(name)
     for _, member in ipairs(GD.roster or {}) do if key(member.name) == key(name) then return member.name end end
 end
@@ -39,7 +46,7 @@ function GD:GetMemberGear(name)
     for author, record in pairs(self.bucket and self.bucket.inspectedGear or {}) do
         if key(author) == key(name) then inspected = record; break end
     end
-    if inspected and (not shared or inspected.ts > shared.ts) then return inspected, "inspect" end
+    if inspected and (not shared or gearCount(shared)==0 or inspected.ts > shared.ts) then return inspected, "inspect" end
     return shared, shared and "shared" or nil
 end
 local function finish(message)
@@ -54,7 +61,7 @@ function GD:RequestGearInspect(name, automatic)
     local now = GetTime()
     if automatic then
         local gear = self:GetMemberGear(name)
-        if gear and time() - gear.ts < 120 then return false end
+        if gear and gearCount(gear)>0 and time() - gear.ts < 120 then return false end
         if attempted[key(name)] and now - attempted[key(name)] < 10 then return false end
     end
     if pending then
@@ -96,6 +103,7 @@ watcher:SetScript("OnUpdate", function()
     if not pending and GD.activeTab == "Roster" and GD.frame and GD.frame:IsShown()
         and GD.frame.memberSheetTab == "Gear" and GD.selectedRosterName
         and key(GD.selectedRosterName) ~= key(GD:PresenceName()) then
+        if GD.RequestMemberSheet then GD:RequestMemberSheet(GD.selectedRosterName) end
         GD:RequestGearInspect(GD.selectedRosterName, true)
     end
 end)

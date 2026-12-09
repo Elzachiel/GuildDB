@@ -45,6 +45,13 @@ assert(GD:SetCharacterAttunements({}))
 assert(GD:GetCharacterSheet("Alice").keys == "uuuuuu")
 assert(GD:GetCharacterSheet("Alice").attunements == "uuuu")
 assert(GD:GetCharacterSheet("Alice").gear[1] == "?")
+local before=sent
+assert(GD:RequestMemberSheet("Bob"))
+assert(not GD:RequestMemberSheet("Bob"),"Rate-limit repeated profile requests")
+assert(sent==before+1)
+assert(not GD.handlers.CQ("Bob",now,"Alice",""),"Only the requested character replies")
+assert(GD.handlers.CQ("Alice",now,"Bob",""),"Opening a remote profile can request a fresh self-published snapshot")
+assert(not GD.handlers.CQ("Alice",now,"Bob",""),"Rate-limit snapshot replies")
 GD.bucket = nil
 assert(not GD:PublishCharacterSheet(true))
 print("Character snapshots passed: gear, key evidence, detected/manual/unknown attunements, per-member isolation, validation, expiry ordering, alt matching, and missing APIs.")

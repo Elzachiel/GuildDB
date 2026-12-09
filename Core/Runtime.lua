@@ -139,7 +139,7 @@ function GD:Enqueue(payload, lowPriority, urgent)
         table.insert(self.presenceQueue, kind == "V" and 1 or #self.presenceQueue + 1, payload)
         return
     end
-    local live = urgent and not lowPriority and kind and (kind:match("^DK[A-Z]+$") or kind == "MP" or kind == "PT")
+    local live = urgent and not lowPriority and kind and (kind:match("^DK[A-Z]+$") or kind == "MP" or kind == "PT" or kind == "AP" or kind == "AQ")
     if live then
         self.liveQueue = self.liveQueue or {}
         -- Short live DKP records need no fragment envelope. All clients

@@ -147,58 +147,75 @@ function GD:GetWorkshopRecipes(query, profession, member, onlineOnly)
     return result
 end
 
--- Catalog coverage: missing means unconfirmed, not uncraftable.
-function GD:GetWorkshopCatalog(query, profession, member, onlineOnly, mode)
-    if member then return self:GetWorkshopRecipes(query, profession, member, onlineOnly) end
-    local known = self:GetWorkshopRecipes("", profession, nil, false)
-    local grouped = {}
-    for _, entry in ipairs(known) do
-        local row = grouped[entry.spell]
-        if not row then row=entry; row.crafters={}; grouped[entry.spell]=row end
-        row.crafters[#row.crafters+1] = entry.player
-        if entry.player.online and not row.player.online then row.player=entry.player end
+-- Guild recipe directory: only confirmed learned recipes are exposed.
+function GD:GetWorkshopCatalog(query, profession, member, onlineOnly)
+    -- Fingerprint the small set of member snapshots, not every recipe on every
+    -- item-cache event. Item names/icons are requested only for visible rows.
+    local parts={tostring(self.bucket),tostring(math.floor(time()/86400))}
+    local cutoff=time()-30*86400
+    for _, player in ipairs(self.roster or {}) do
+        parts[#parts+1]=player.name..":"..tostring(player.online)..":"..tostring(player.classFile)
+        local lines=self.bucket and self.bucket.recipes and self.bucket.recipes[key(player.name)] or {}
+        for line,record in pairs(lines) do
+            parts[#parts+1]=line..":"..record.ts..":"..tostring(record.ids)..":"..tostring(record.ts>=cutoff)
+        end
     end
-    local candidates = {}
-    if mode == "guild" then
-        for _, entry in pairs(grouped) do candidates[#candidates+1]=entry end
-    else
-        for spell, catalog in pairs(self.ForeverRecipes) do
-            local professionName = self.RecipeProfessions[catalog[1]]
-            if professionName and (not profession or profession=="All" or profession==professionName) then
-                local entry = grouped[spell]
-                if not entry then
-                    local name, icon, quality
-                    local item = catalog[2]>0 and catalog[2] or nil
-                    if C_Spell and C_Spell.GetSpellInfo then
-                        local info = C_Spell.GetSpellInfo(spell)
-                        if info then name, icon=info.name,info.iconID end
-                    elseif GetSpellInfo then name, _, icon=GetSpellInfo(spell) end
-                    if item and GetItemInfo then
-                        local itemName, _, itemQuality, _, _, _, _, _, _, itemIcon=GetItemInfo(item)
-                        name, icon, quality=itemName or name,itemIcon or icon,itemQuality
+    local source=table.concat(parts,"|")
+    local cache=self.recipeDirectoryCache
+    if not cache or cache.source~=source then
+        cache={source=source,entries={}}
+        local grouped={}
+        for _,player in ipairs(self.roster or {}) do
+            for line,record in pairs(self.bucket and self.bucket.recipes and self.bucket.recipes[key(player.name)] or {}) do
+                if record.ts>=cutoff then
+                    for _,spell in ipairs(record.ids) do
+                        local row=grouped[spell]
+                        if not row then
+                            local name,icon
+                            if C_Spell and C_Spell.GetSpellInfo then
+                                local info=C_Spell.GetSpellInfo(spell)
+                                if info then name,icon=info.name,info.iconID end
+                            elseif GetSpellInfo then name,_,icon=GetSpellInfo(spell) end
+                            local catalog=self.ForeverRecipes[spell]
+                            row={name=name or "Recipe #"..spell,icon=icon,spell=spell,
+                                item=catalog and catalog[2]>0 and catalog[2] or nil,
+                                profession=self.RecipeProfessions[line],player=player,ts=record.ts,crafters={}}
+                            grouped[spell]=row
+                            cache.entries[#cache.entries+1]=row
+                        end
+                        row.crafters[#row.crafters+1]=player
+                        row.ts=math.max(row.ts,record.ts)
+                        if player.online and not row.player.online then row.player=player end
                     end
-                    entry={name=name or "Recipe #"..spell,icon=icon,quality=quality,item=item,spell=spell,
-                        profession=professionName,crafters={},unconfirmed=true,player={name="No confirmed crafter",online=false}}
                 end
-                if mode~="gaps" or entry.unconfirmed then candidates[#candidates+1]=entry end
             end
         end
-        -- Learned custom recipes can be newer than the bundled catalog.
-        if mode~="gaps" then
-            for spell, entry in pairs(grouped) do
-                if not self.ForeverRecipes[spell] then candidates[#candidates+1]=entry end
-            end
-        end
+        table.sort(cache.entries,function(a,b) if a.name~=b.name then return a.name<b.name end; return a.spell<b.spell end)
+        self.recipeDirectoryCache=cache
     end
     query=tostring(query or ""):lower()
+    local filter=table.concat({query,profession or "All",key(member),tostring(not not onlineOnly),tostring(cache.namesRevision or 0)},"\t")
+    if cache.filter==filter then return cache.filtered end
     local result={}
-    for _, entry in ipairs(candidates) do
+    for _, entry in ipairs(cache.entries) do
         local names={entry.name,entry.profession}
-        for _, player in ipairs(entry.crafters or {}) do names[#names+1]=player.name end
-        if (not onlineOnly or entry.player.online) and (query=="" or table.concat(names," "):lower():find(query,1,true)) then
-            result[#result+1]=entry
+        local selected
+        for _, player in ipairs(entry.crafters) do
+            names[#names+1]=player.name
+            if member and key(player.name)==key(member) then selected=player end
+        end
+        if (not member or selected) and (not profession or profession=="All" or profession==entry.profession)
+            and (not onlineOnly or (selected or entry.player).online)
+            and (query=="" or table.concat(names," "):lower():find(query,1,true)) then
+            if selected then
+                local row={}
+                for k,v in pairs(entry) do row[k]=v end
+                row.player,row.crafters=selected,{selected}
+                row.sourceEntry=entry
+                result[#result+1]=row
+            else result[#result+1]=entry end
         end
     end
-    table.sort(result,function(a,b) if a.name~=b.name then return a.name<b.name end; return a.spell<b.spell end)
+    cache.filter,cache.filtered=filter,result
     return result
 end

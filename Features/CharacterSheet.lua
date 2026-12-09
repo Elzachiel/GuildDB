@@ -37,6 +37,24 @@ local function apply(id, ts, author, payload)
     return true
 end
 GD:RegisterRecordHandler("CS", apply, 4100)
+local requestBucket, requests, lastReply = nil, {}, nil
+function GD:RequestMemberSheet(name)
+    if not self.bucket or key(name)==key(self:PresenceName()) then return false end
+    if requestBucket~=self.bucket then requestBucket,requests,lastReply=self.bucket,{},nil end
+    local now=GetTime()
+    if requests[key(name)] and now-requests[key(name)]<30 then return false end
+    requests[key(name)]=now
+    self:SendRecord("CQ",name,time(),self:PresenceName(),"")
+    return true
+end
+GD:RegisterRecordHandler("CQ",function(id,ts,author,content)
+    if not GD.bucket or key(id)~=key(GD:PresenceName()) or math.abs(time()-ts)>60 or content~="" then return false end
+    if requestBucket~=GD.bucket then requestBucket,requests,lastReply=GD.bucket,{},nil end
+    local now=GetTime()
+    if lastReply and now-lastReply<15 then return false end
+    lastReply=now
+    return GD:PublishCharacterSheet(true)
+end,1)
 GD:RegisterHistoryProvider(function()
     for name, sheet in pairs(GD.bucket and GD.bucket.characterSheets or {}) do
         if sheet.ts >= time() - 30 * 86400 then GD:SendRecord("CS", name, sheet.ts, name, sheet.payload) end
@@ -46,6 +64,7 @@ end)
 local lastPayload, lastBucket, lastSent, pending
 function GD:PublishCharacterSheet(force)
     if not self.bucket then return false end
+    if self.PublishAttunementProgress then self:PublishAttunementProgress(force) end
     local name = self:PresenceName()
     local rows = { "1" }
     for slot = 1, 19 do

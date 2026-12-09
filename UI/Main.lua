@@ -2404,6 +2404,7 @@ local function rosterDetailSignature()
     local values = { name or "", GD:GetAddonVersion(name) or "", tostring(GD.GetLiveAddonVersion and GD:GetLiveAddonVersion(name)),
         profile.race or "", GD:GetRosterRole(name, profile) or "", profile.professions or "", profile.spec or "", profile.timezone or "", profile.alts or "" }
     local sheet = GD.GetCharacterSheet and GD:GetCharacterSheet(name)
+    values[#values+1]=tostring(GD.attunementRevision or 0)
     values[#values + 1] = tostring(sheet and sheet.ts or 0)
     values[#values + 1] = GD.frame and GD.frame.memberSheetTab or "Info"
     values[#values + 1] = tostring(GD.itemDataRevision or 0)
@@ -3647,9 +3648,29 @@ local function refreshUI(self)
     end
 end
 
+local function artisanContext(self,frame)
+    local settings=self.bucket and self.bucket.guildSettings
+    return table.concat({tostring(self.bucket),tostring(settings),tostring(settings and settings.ts),
+        tostring(frame:GetWidth()),tostring(frame:GetHeight()),tostring(self:GetSetting("accentColor")),
+        tostring(self:GetSetting("uiTheme")),tostring(self:GetSetting("winterSnow")),
+        tostring(self:GetSetting("christmasEffects")),tostring(self:GetSetting("reduceMotion")),
+        tostring(self:CanManage()),tostring(self:GetSetting("feature:Crafters"))},"/")
+end
 function GD:RefreshUI()
     local frame = self.frame
     if not frame or self.uiRefreshing then return end
+    -- Live item/presence updates in Artisan's Corner must not reskin and
+    -- relayout every previously opened feature (including hidden controls).
+    local artisan=self.activeTab=="Crafters" and frame.activeTab=="Crafters" and frame.crafters and frame.crafters:IsShown()
+    local context=artisan and artisanContext(self,frame)
+    local stamp=GetTime and GetTime() or 0
+    if artisan and frame.artisanContext==context and stamp<(frame.artisanFullRefreshAt or 0)+5 then
+        self.uiRefreshing=true
+        local ok,err=pcall(self.RefreshCrafters,self)
+        self.uiRefreshing=nil
+        if not ok then error(err,0) end
+        return
+    end
     local recruitmentStarted = self.GetRecruitPerformanceClock and self:GetRecruitPerformanceClock()
     self.uiRefreshing = true
     local positions = self:CaptureScrollPositions()
@@ -3664,6 +3685,10 @@ function GD:RefreshUI()
     end
     self:RestoreScrollPositions(positions)
     self.uiRefreshing = nil
+    if ok and self.activeTab=="Crafters" then
+        frame.artisanContext=artisanContext(self,frame)
+        frame.artisanFullRefreshAt=stamp
+    else frame.artisanContext=nil end
     if ok and frame:IsShown() and frame.lastMotionTab ~= self.activeTab then
         frame.lastMotionTab = self.activeTab
         self:FadeIn(frame.detailPanel)

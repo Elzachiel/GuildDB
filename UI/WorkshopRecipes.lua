@@ -20,30 +20,22 @@ function GD:SetupWorkshopRecipes(panel)
         panel.recipeMember = nil
         reset(panel)
     end)
-    panel.recipesToggle:SetPoint("TOPRIGHT", -16, -12)
-    panel.allRecipes = button(panel, "All members", 120, function()
+    panel.recipesToggle:SetPoint("TOPRIGHT", -282, -12)
+    panel.allRecipes = button(panel, "Guild recipes", 120, function()
         panel.recipeMember = nil
         reset(panel)
     end)
     panel.allRecipes:SetPoint("RIGHT", panel.recipesToggle, "LEFT", -8, 0)
     panel.allRecipes:Hide()
-    panel.catalogFilter = button(panel, "Guild known", 150, function()
-        local nextMode = {guild="all", all="gaps", gaps="guild"}
-        panel.catalogMode=nextMode[panel.catalogMode or "guild"]
-        reset(panel)
-    end)
-    panel.catalogFilter:SetPoint("TOPRIGHT", -16, -42)
-    panel.catalogFilter:Hide()
-    panel.summary:SetPoint("TOPRIGHT", -180, -44)
-    panel.emptyAction=button(panel.child,"Browse all recipes",160,function()
+    panel.emptyAction=button(panel.child,"Clear recipe filters",160,function()
         panel.search:SetText("")
-        panel.recipeMember,panel.onlineOnly,panel.profession,panel.catalogMode=nil,false,"All","all"
+        panel.recipeMember,panel.onlineOnly,panel.profession=nil,false,"All"
         reset(panel)
     end)
     panel.emptyAction:SetPoint("TOPLEFT",12,-76)
     panel.emptyAction:Hide()
-    panel.title:SetPoint("TOPRIGHT", -300, -16)
-    panel.searchHint:SetText("Search members, professions or recipes...")
+    panel.title:SetPoint("TOPRIGHT", -556, -16)
+    panel.searchHint:SetText("Search recipes or professions...")
     panel.scroll:HookScript("OnVerticalScroll", function()
         if panel.recipeMode then GD:RefreshWorkshopRecipes(panel, true) end
     end)
@@ -61,12 +53,8 @@ function GD:RefreshWorkshopRecipeControls(panel)
     self:StyleButton(panel.recipesToggle, panel.recipeMode and "primary" or nil)
     panel.allRecipes:SetShown(panel.recipeMode and panel.recipeMember ~= nil)
     self:StyleButton(panel.allRecipes)
-    panel.catalogFilter:SetShown(panel.recipeMode and panel.recipeMember==nil)
-    local captions={guild="Guild known", all="All recipes", gaps="Unconfirmed recipes"}
-    panel.catalogFilter:SetText(captions[panel.catalogMode or "guild"])
-    self:StyleButton(panel.catalogFilter)
-    panel.title:SetText(panel.recipeMode and "Guild recipe book" or "Made by your guild")
-    panel.hint:SetText(panel.recipeMode and "Guild known / All recipes / Unconfirmed recipes. Guild-roster professions do not confirm individual recipes."
+    panel.title:SetText(panel.recipeMode and "Guild recipes" or "Guild crafters")
+    panel.hint:SetText(panel.recipeMode and "Only recipes confirmed by guild members are shown. Click a recipe for materials and craft requests."
         or "Browse a member's recipes, or search the guild recipe book to find a crafter.")
 end
 function GD:RefreshWorkshopRecipes(panel, scrollOnly)
@@ -74,35 +62,49 @@ function GD:RefreshWorkshopRecipes(panel, scrollOnly)
     panel.recipeRendering = true
     for _, row in ipairs(panel.rows) do row:Hide() end
     local colors = self:GetAppearanceColors()
-    local entries = scrollOnly and panel.recipeEntries or self:GetWorkshopCatalog(panel.search:GetText(), panel.profession, panel.recipeMember, panel.onlineOnly, panel.catalogMode or "guild")
+    local entries = scrollOnly and panel.recipeEntries or self:GetWorkshopCatalog(panel.search:GetText(), panel.profession, panel.recipeMember, panel.onlineOnly)
     entries = entries or {}
     panel.recipeEntries = entries
-    panel.summary:SetText(#entries.." recipes / "..(panel.recipeMember and self:Display(panel.recipeMember) or "guild catalog"))
-    local first = math.max(1, math.min(math.floor(panel.scroll:GetVerticalScroll()/66)+1, math.max(1,#entries-math.ceil(panel.scroll:GetHeight()/66)+1)))
-    local last = math.min(#entries, first+math.ceil(panel.scroll:GetHeight()/66)+1)
+    panel.summary:SetText(#entries.." known recipes / "..(panel.recipeMember and self:Display(panel.recipeMember) or "guild recipes"))
+    local first = math.max(1, math.min(math.floor(panel.scroll:GetVerticalScroll()/46)+1, math.max(1,#entries-math.ceil(panel.scroll:GetHeight()/46)+1)))
+    if scrollOnly and panel.recipeFirst==first and panel.recipePaintEntries==entries and panel.recipePaintRevision==self.itemDataRevision then
+        panel.recipeRendering=nil
+        return
+    end
+    panel.recipeFirst,panel.recipePaintEntries,panel.recipePaintRevision=first,entries,self.itemDataRevision
+    local last = math.min(#entries, first+math.ceil(panel.scroll:GetHeight()/46)+1)
     local used = 0
     for index=first,last do
         used = used+1
         local entry = entries[index]
+        if entry.item and self.GetSheetItemInfo then
+            local name,icon,quality=self:GetSheetItemInfo(entry.item)
+            if name and entry.name~=name then
+                entry.name=name
+                if entry.sourceEntry then entry.sourceEntry.name=name end
+                if self.recipeDirectoryCache then self.recipeDirectoryCache.namesRevision=(self.recipeDirectoryCache.namesRevision or 0)+1 end
+            end
+            entry.icon,entry.quality=icon or entry.icon,quality or entry.quality
+        end
         local row = panel.recipeRows[used]
         if not row then
             row = CreateFrame("Button", nil, panel.child, "BackdropTemplate")
             row:SetBackdrop({bgFile="Interface/Buttons/WHITE8X8", edgeFile="Interface/Buttons/WHITE8X8", edgeSize=1})
             row.icon = row:CreateTexture(nil, "ARTWORK")
-            row.icon:SetSize(32,32)
+            row.icon:SetSize(24,24)
             row.icon:SetPoint("LEFT",12,0)
             row.title = row:CreateFontString(nil,"OVERLAY","GameFontNormal")
-            row.title:SetPoint("TOPLEFT",56,-10)
-            row.title:SetPoint("TOPRIGHT",-112,-10)
+            row.title:SetPoint("TOPLEFT",44,-5)
+            row.title:SetPoint("TOPRIGHT",-104,-5)
             row.title:SetJustifyH("LEFT")
             row.title:SetWordWrap(false)
             row.meta = row:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
-            row.meta:SetPoint("TOPLEFT",56,-32)
-            row.meta:SetPoint("TOPRIGHT",-112,-32)
+            row.meta:SetPoint("TOPLEFT",44,-24)
+            row.meta:SetPoint("TOPRIGHT",-104,-24)
             row.meta:SetJustifyH("LEFT")
             row.meta:SetWordWrap(false)
-            row.whisper = button(row,"Whisper",82,function()
-                if ChatFrame_SendTell then ChatFrame_SendTell(row.entry.player.name) end
+            row.whisper = button(row,"Details",82,function()
+                GD:ShowRecipeDetails(row.entry)
             end)
             row.whisper:SetPoint("RIGHT",-12,0)
             row:SetScript("OnEnter",function(self)
@@ -125,26 +127,26 @@ function GD:RefreshWorkshopRecipes(panel, scrollOnly)
         end
         row.entry = entry
         row:ClearAllPoints()
-        row:SetPoint("TOPLEFT",0,-(index-1)*66)
+        row:SetPoint("TOPLEFT",0,-(index-1)*46)
         row:SetPoint("RIGHT",panel.child,"RIGHT",0,0)
-        row:SetHeight(60)
+        row:SetHeight(44)
         self:StyleSurface(row)
         row.icon:SetTexture(entry.icon or "Interface/Icons/INV_Misc_QuestionMark")
         row.title:SetText(entry.name)
         row.title:SetTextColor(self:GetRarityTint(entry.quality))
-        if entry.unconfirmed then row.meta:SetText(entry.profession.." / No confirmed guild crafter")
-        else row.meta:SetText(self:ClassText(self:Display(entry.player.name),entry.player.classFile).." / "..entry.profession..(entry.crafters and #entry.crafters>1 and " / +"..(#entry.crafters-1).." crafters" or "")..(entry.player.online and " / Online" or " / Offline")) end
+        local count=entry.crafters and #entry.crafters or 1
+        row.meta:SetText(entry.profession.." / "..count..(count==1 and " guild crafter" or " guild crafters"))
         row.meta:SetTextColor(unpack(colors.muted))
-        row.whisper:SetEnabled(not not entry.player.online)
+        row.whisper:SetEnabled(true)
         self:StyleButton(row.whisper)
         row:Show()
     end
     for index=used+1,#panel.recipeRows do panel.recipeRows[index]:Hide() end
-    panel.empty:SetText(not self.bucket and "Join a guild to browse confirmed guild crafters." or "No matching shared recipes. Browse all recipes below, or ask members to update GuildDB to share their learned recipes.")
+    panel.empty:SetText(not self.bucket and "Join a guild to browse confirmed guild crafters." or "No matching guild-known recipes. Clear your filters, or ask members to update GuildDB to share their learned recipes.")
     panel.empty:SetShown(#entries==0)
     panel.emptyAction:SetShown(#entries==0 and self.bucket~=nil)
     self:StyleEmptyState(panel.empty)
-    panel.child:SetHeight(math.max(panel.scroll:GetHeight(),#entries*66,80))
+    panel.child:SetHeight(math.max(panel.scroll:GetHeight(),#entries*46,80))
     self:StyleScrollFrame(panel.scroll)
     panel.recipeRendering = nil
 end

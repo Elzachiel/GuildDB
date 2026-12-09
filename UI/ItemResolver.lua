@@ -1,9 +1,17 @@
 -- Item-cache requests and invalidation for shared equipment, including classic clients.
 local _, GD = ...
 local requests, queryTooltip = {}, nil
+local recipeRefreshPending=false
 GD.itemDataRevision = 0
 local function invalidate()
     GD.itemDataRevision = GD.itemDataRevision + 1
+    if GD.activeTab=="Crafters" and GD.frame and GD.frame.crafters and GD.frame.crafters.recipeMode and C_Timer and C_Timer.After then
+        if not recipeRefreshPending then
+            recipeRefreshPending=true
+            C_Timer.After(0.15,function() recipeRefreshPending=false; GD:QueueUIRefresh() end)
+        end
+        return
+    end
     GD:QueueUIRefresh()
 end
 local function callInfo(get, item)

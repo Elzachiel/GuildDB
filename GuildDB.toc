@@ -17,6 +17,7 @@ Core/DisplayColors.lua
 Features/GuildBank.lua
 Features/Profiles.lua
 Features/CharacterSheet.lua
+Features/ProfileEvidence.lua
 Features/GearInspect.lua
 Features/Map.lua
 Features/Announcements.lua
@@ -63,6 +64,7 @@ Features/RecipeSync.lua
 Features/Crafters.lua
 UI/WorkshopRecipes.lua
 UI/RecipeDetails.lua
+UI/ArtisanOrders.lua
 Features/DataTools.lua
 UI/HomePlanner.lua
 UI/HomeCompany.lua

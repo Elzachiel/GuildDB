@@ -63,6 +63,11 @@ assert(next(GD.bucket.inspectedGear)==nil,"Do not copy an old guild's in-flight 
 GD.bucket=oldBucket
 shared.ts=time()+1
 assert(GD:GetMemberGear("Bob Smith")==shared,"A newer self-published snapshot takes precedence")
+local savedGear=shared.gear
+shared.gear={}
+local usable,source=GD:GetMemberGear("Bob Smith")
+assert(usable and source=="inspect","An empty shared snapshot must not hide inspected equipment")
+shared.gear=savedGear
 assert(GD:RequestGearInspect("Alice",false))
 NotifyInspect=nil
 now=130

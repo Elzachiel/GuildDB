@@ -55,7 +55,7 @@ local rooms = {
     { "Members", "Roster" },
     { "Raids & Loot", "Events", "DKP" },
     { "Artisan's Corner", "Crafters", "Requests" },
-    { "Chronicle", "Guild Achievements", "Analytics", "PvP" },
+    { "Guild Legacy", "Guild Achievements", "Analytics", "PvP" },
     { "Officers", "Recruitment" },
     { "Settings", "Settings" },
 }

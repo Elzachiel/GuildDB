@@ -79,6 +79,8 @@ function GD:RefreshMemberTabs(frame, name)
     local own = name:lower() == self:PresenceName():lower()
     local ownSnapshot = own and (active == "Gear" or active == "Access")
     local inspectable = not own and active == "Gear"
+    if not own and active=="Access" and self.RequestAttunementProgress then self:RequestAttunementProgress(name) end
+    if not own and (active=="Gear" or active=="Access") and self.RequestMemberSheet then self:RequestMemberSheet(name) end
     if inspectable and self.RequestGearInspect then self:RequestGearInspect(name, true) end
     local inspectStatus = self.GetGearInspectStatus and self:GetGearInspectStatus(name)
     tabs.update:SetShown(ownSnapshot)
@@ -115,6 +117,8 @@ function GD:RefreshMemberTabs(frame, name)
                 local itemName, icon, quality, loading
                 if item and item:match("^item:") then itemName, icon, quality, loading = self:GetSheetItemInfo(item) end
                 entries[#entries + 1] = { title = caption, text = itemName or (item == "-" and "Empty when scanned" or item and item:match("^item:") and (loading and "Loading item details..." or "Item details unavailable") or "Not observed"), item = item and item:match("^item:") and item or nil, icon = icon, quality = quality }
+                local enchant=self.GetGearEnchant and self:GetGearEnchant(item,slot)
+                if enchant then entries[#entries].enchant=enchant end
             end
         end
     elseif active == "Access" then
@@ -125,9 +129,26 @@ function GD:RefreshMemberTabs(frame, name)
             local itemEvidence = index == 1 and snapshot and snapshot.keys:sub(1, 1) == "1"
             local attuned = state == "q" or state == "m" or itemEvidence
             local detail = state == "q" and "Quest completion detected" or itemEvidence and "Drakefire Amulet detected" or state == "m" and "Self-reported" or state == "n" and "Self-reported" or "No confirmed status shared"
-            entries[#entries + 1] = { title = caption, text = (attuned and "Attuned" or state == "n" and "Not Attuned" or "Unknown") .. "\n" .. detail,
+            local progress=index==1 and self.GetAttunementProgress and self:GetAttunementProgress(name)
+            local label=attuned and "Attuned" or state=="n" and "Not Attuned" or "Unknown"
+            local tint=attuned and {0.30,0.85,0.45} or state=="n" and {1,0.32,0.32} or colors.muted
+            if progress then
+                local final=progress.states and progress.states:sub(-1)
+                if not attuned and final=="1" then
+                    label,detail,tint="Attuned","Final quest completed",{0.30,0.85,0.45}
+                elseif not attuned and final=="0" then
+                    label=progress.done>0 and "Not Attuned / In progress" or "Not Attuned"
+                    detail=progress.done>0 and "Quest chain in progress" or "Final quest not completed"
+                    tint={1,0.32,0.32}
+                elseif not attuned and state~="n" and progress.done>0 then
+                    label,detail,tint="In progress","Final step not confirmed",{1,0.83,0.22}
+                end
+                detail=detail.."\nSteps: "..progress.done.." / "..progress.total.." completed"
+                if progress.unknown>0 then detail=detail.." ("..progress.unknown.." unconfirmed)" end
+            else detail=detail.."\nSteps: not shared yet" end
+            entries[#entries + 1] = { title = caption, text = label=="Attuned" and label or label .. "\n" .. detail,
                 icon = index == 1 and "Interface/Icons/INV_Misc_Head_Dragon_01" or nil,
-                tint = attuned and {0.30, 0.85, 0.45} or state == "n" and {1, 0.32, 0.32} or colors.muted }
+                tint = tint }
         end
         for index, entry in ipairs(self.CharacterKeys) do
             -- The amulet is Onyxia attunement evidence, not a separate door key.
@@ -197,6 +218,7 @@ function GD:RefreshMemberTabs(frame, name)
         if active == "Access" and entry.item then row.title:SetTextColor(self:GetRarityTint(entry.quality))
         else row.title:SetTextColor(unpack(colors.text)) end
         row.text:SetText(self:Display(entry.text))
+        if entry.enchant then row.text:SetText(self:Display(entry.text).."\n"..entry.enchant) end
         if entry.tint then row.text:SetTextColor(unpack(entry.tint))
         elseif entry.item then row.text:SetTextColor(self:GetRarityTint(entry.quality))
         else row.text:SetTextColor(unpack(colors.text)) end
